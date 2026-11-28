@@ -17,12 +17,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::utils::config::WindowConfig;
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// The window from `tauri.conf.json`, opened at launch.
 pub const MAIN: &str = "main";
 /// Label prefix for windows opened later. Must match `capabilities/default.json`.
 const PREFIX: &str = "workspace-";
+/// Sent to a window with no folder yet, with the folder File › Open… picked.
+pub const OPEN_EVENT: &str = "menu://open-folder";
 
 #[derive(Default)]
 pub struct Windows {
@@ -153,6 +155,21 @@ pub fn open_folders<R: Runtime>(app: &AppHandle<R>, dirs: Vec<PathBuf>) {
     }
 }
 
+/// A folder picked from File › Open… while `front` was the workspace window
+/// in front: a window that already has it comes forward; else a window with
+/// no folder yet (the welcome panel) opens it; else it gets a new window, so
+/// the one in front (and its runs) is left as it is.
+pub fn open_picked<R: Runtime>(app: &AppHandle<R>, front: Option<&str>, dir: PathBuf) {
+    let windows = app.state::<Windows>();
+    let empty = front.filter(|w| windows.root_for(w).is_none() && windows.window_with(&dir).is_none());
+    match empty {
+        Some(window) => {
+            let _ = app.emit_to(window, OPEN_EVENT, dir.to_string_lossy());
+        }
+        None => open_folders(app, vec![dir]),
+    }
+}
+
 fn open_window<R: Runtime>(app: &AppHandle<R>, root: Option<PathBuf>) -> tauri::Result<()> {
     open(app, root).map(|_| ())
 }
@@ -271,6 +288,43 @@ mod tests {
         assert_eq!(windows.root_for("workspace-3"), Some(a.clone()));
         assert_eq!(windows.set_root("workspace-3", &b), Some(a.clone()));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_picked_folder_fills_an_empty_window_or_gets_its_own() {
+        let base = temp_dir("windows-picked");
+        let (a, b) = (base.join("a"), base.join("b"));
+        let app = app();
+        let h = app.handle();
+        let windows = app.state::<Windows>();
+        let told = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let t = told.clone();
+        tauri::Listener::listen_any(h, OPEN_EVENT, move |e| t.lock().unwrap().push(e.payload().to_string()));
+        open(h, None).unwrap();
+
+        // The empty window in front opens it itself (told by event).
+        open_picked(h, Some("workspace-1"), a.clone());
+        assert_eq!(labels(&app), ["workspace-1"]);
+        assert_eq!(*told.lock().unwrap(), [serde_json::to_string(&a).unwrap()]);
+
+        // Once it has a folder, another one gets a new window...
+        windows.set_root("workspace-1", &a);
+        open_picked(h, Some("workspace-1"), b.clone());
+        assert_eq!(labels(&app), ["workspace-1", "workspace-2"]);
+        assert_eq!(windows.root_for("workspace-2"), Some(b.clone()));
+
+        // ...and a folder already open anywhere just comes forward.
+        open(h, None).unwrap();
+        open_picked(h, Some("workspace-3"), b.clone());
+        open_picked(h, Some("workspace-1"), a.clone());
+        open_picked(h, None, a);
+        assert_eq!(labels(&app), ["workspace-1", "workspace-2", "workspace-3"]);
+
+        // No workspace window in front: a new window.
+        open_picked(h, None, base.join("c"));
+        assert_eq!(labels(&app).len(), 4);
+        assert_eq!(told.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

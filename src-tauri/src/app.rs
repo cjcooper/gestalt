@@ -20,6 +20,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 /// for one that opens Gestalt's own About window, which also lists the
 /// third-party licenses.
 ///
+/// File › Open… (⌘O) picks a folder to open, see [`open_folder`].
+///
 /// The standard Close Window items (⌘W) are swapped for one that closes the
 /// front in-app window (a file editor or dialog) first, see [`close_front`].
 ///
@@ -33,7 +35,11 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let close_more = MenuItem::with_id(app, CLOSE_ID, "Close", true, None::<&str>)?;
     let mut closes = [&close, &close_more].into_iter();
     let mut quit = None;
+    let open = MenuItem::with_id(app, OPEN_ID, "Open…", true, Some("CmdOrCtrl+O"))?;
     for sub in menu.items()?.iter().filter_map(|i| i.as_submenu()) {
+        if sub.text()? == "File" {
+            sub.insert_items(&[&open, &PredefinedMenuItem::separator(app)?], 0)?;
+        }
         for (at, item) in sub.items()?.iter().enumerate() {
             let text = item.as_predefined_menuitem().and_then(|p| p.text().ok()).unwrap_or_default();
             let replacement = if text.starts_with("About") {
@@ -76,6 +82,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 const ABOUT_ID: &str = "about";
 const NEW_WINDOW_ID: &str = "new-window";
+const OPEN_ID: &str = "open-folder";
 const CLOSE_ID: &str = "close";
 const QUIT_ID: &str = "quit";
 
@@ -108,6 +115,22 @@ fn quit(app: &AppHandle) {
                 app.exit(0);
             });
         });
+}
+
+/// File › Open… (⌘O): pick a folder, starting from the front window's, and
+/// open it as a workspace, see [`windows::open_picked`].
+fn open_folder(app: &AppHandle) {
+    let front = windows::front_workspace(app);
+    let mut picker = app.dialog().file().set_title("Open Folder");
+    if let Some(root) = front.as_deref().and_then(|w| app.state::<Windows>().root_for(w)) {
+        picker = picker.set_directory(root);
+    }
+    let app = app.clone();
+    picker.pick_folder(move |picked| {
+        if let Some(dir) = picked.and_then(|p| p.into_path().ok()) {
+            windows::open_picked(&app, front.as_deref(), dir);
+        }
+    });
 }
 
 /// ⌘W: a secondary window (About, a file editor) is asked to close; an editor
@@ -170,6 +193,7 @@ pub fn run() {
                 }
             }
             NEW_WINDOW_ID => windows::open_folders(app, Vec::new()),
+            OPEN_ID => open_folder(app),
             CLOSE_ID => close_front(app),
             QUIT_ID => quit(app),
             ABOUT_ID => {

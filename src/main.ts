@@ -923,13 +923,9 @@ async function pickRoot() {
 $("open-root").onclick = () => void pickRoot();
 $("welcome-open").onclick = () => void pickRoot();
 
-// ⌘O / Ctrl+O opens a folder.
-document.addEventListener("keydown", (ev) => {
-  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "o") {
-    ev.preventDefault();
-    void pickRoot();
-  }
-});
+// File › Open… (⌘O) picked a folder and this window has none yet: open it
+// here. (With one open, the folder gets its own window instead.)
+listen<string>("menu://open-folder", ({ payload }) => void loadRoot(payload));
 
 // ⌘F finds in the run's output (⌘G / ⇧⌘G step through it), ⇧⌘F finds in
 // files and ⌘P goes to a file.

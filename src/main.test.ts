@@ -406,7 +406,7 @@ describe("opening a folder", () => {
     expect(byId("workspace").hidden).toBe(false);
   });
 
-  it("picks a folder from the toolbar, the welcome button or ⌘O / Ctrl+O", async () => {
+  it("picks a folder from the toolbar or the welcome button", async () => {
     await boot();
     m.open.mockResolvedValueOnce(null);
     byId("welcome-open").click();
@@ -425,18 +425,21 @@ describe("opening a folder", () => {
     expect(invoked("open_root")).toEqual([{ path: "/repo" }]);
 
     m.open.mockResolvedValueOnce(["/a", "/b"]);
-    expect(key("o", { metaKey: true }).defaultPrevented).toBe(true);
+    byId("open-root").click();
     await flush();
     expect(m.open).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/repo" }));
     expect(invoked("open_root")).toHaveLength(1);
+    expect(m.open).toHaveBeenCalledTimes(3);
+  });
 
-    m.open.mockResolvedValueOnce("/other");
-    key("O", { ctrlKey: true });
+  it("opens the folder File › Open… picked for it", async () => {
+    await boot();
+    expect(byId("welcome").hidden).toBe(false);
+    emit("menu://open-folder", "/picked");
     await flush();
-    expect(byId("root-path").textContent).toBe("/other");
-
-    expect(key("o").defaultPrevented).toBe(false);
-    expect(m.open).toHaveBeenCalledTimes(4);
+    expect(invoked("open_root")).toEqual([{ path: "/picked" }]);
+    expect(byId("root-path").textContent).toBe("/picked");
+    expect(byId("workspace").hidden).toBe(false);
   });
 
   it("shows why a folder couldn't be opened", async () => {

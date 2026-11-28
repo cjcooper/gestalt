@@ -198,7 +198,9 @@ gestalt infra/accounts other   # several at once; no argument opens the current 
 
 Each folder gets its own window, with its own runs. If Gestalt is already
 running, the folders open as new windows there; a folder that is already open
-brings its window forward. **Workspace › New Window** (⇧⌘N) opens an empty one.
+brings its window forward. **File › Open…** (⌘O) picks a folder the same way:
+it opens in the window in front if that has none yet, else in a window of its
+own. **Workspace › New Window** (⇧⌘N) opens an empty one.
 
 The `gestalt` command ships inside the app. Put it on your PATH once:
 
