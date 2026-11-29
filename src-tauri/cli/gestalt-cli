@@ -7,7 +7,7 @@
 # window brought forward instead. Works whether or not Gestalt is running.
 #
 # Bundled as Gestalt.app/Contents/Resources/cli/gestalt-cli. Put it on your
-# PATH as `gestalt` with a link, e.g.:
+# PATH as `gestalt` from Settings › Command line, or with a link, e.g.:
 #   ln -s /Applications/Gestalt.app/Contents/Resources/cli/gestalt-cli /usr/local/bin/gestalt
 set -eu
 

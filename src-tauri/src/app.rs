@@ -5,7 +5,7 @@
 use crate::cloud::{self, CloudSettings};
 use crate::shell_env::ShellEnv;
 use crate::windows::{self, Windows};
-use crate::{clean, editor_window, file_edit, file_icon, git, initial_root, list_dir, open_root, os_trash, reload_shell_env, search, shell_env_status, system_colors, tofu, watch};
+use crate::{clean, cli_install, editor_window, file_edit, file_icon, git, initial_root, list_dir, open_root, os_trash, reload_shell_env, search, shell_env_status, system_colors, tofu, watch};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -211,6 +211,7 @@ pub fn run() {
         .setup(|app| {
             let config = app.path().app_config_dir()?;
             app.manage(CloudSettings::load(config.join(cloud::FILE_NAME)));
+            app.manage(cli_install::CliPaths::for_app(app.handle()));
             tofu::clear_stale_plans(app.handle());
             let main = app.config().app.windows.iter().find(|w| w.label == windows::MAIN).cloned();
             windows::build_main(app.handle(), &main.expect("tauri.conf.json defines the main window"))?;
@@ -226,6 +227,9 @@ pub fn run() {
             list_dir,
             clean::clean_scan,
             clean::clean_caches,
+            cli_install::cli_status,
+            cli_install::cli_install,
+            cli_install::cli_uninstall,
             open_root,
             initial_root,
             shell_env_status,

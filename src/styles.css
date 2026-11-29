@@ -1550,6 +1550,18 @@ body.editor-window {
 dialog.settings {
   width: min(460px, calc(100vw - 32px));
 }
+.settings .cli-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings .cli-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings .cli-error {
+  font-size: 12px;
+}
 
 /* ---- About window (about.html, src/about.ts) ------------------------------ */
 body.about {

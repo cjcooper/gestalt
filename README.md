@@ -202,11 +202,16 @@ brings its window forward. **File › Open…** (⌘O) picks a folder the same w
 it opens in the window in front if that has none yet, else in a window of its
 own. **Workspace › New Window** (⇧⌘N) opens an empty one.
 
-The `gestalt` command ships inside the app. Put it on your PATH once:
+The `gestalt` command ships inside the app. Put it on your PATH once from
+**Settings… › Command line › Install gestalt Command**, which links it at
+`/usr/local/bin/gestalt` (asking for an administrator password if that folder
+isn't yours), or by hand:
 
 ```sh
 ln -s /Applications/Gestalt.app/Contents/Resources/cli/gestalt-cli /usr/local/bin/gestalt
 ```
+
+If the app moves, **Update** there points the link at its new place.
 
 (The Homebrew cask can do this with
 `binary "#{appdir}/Gestalt.app/Contents/Resources/cli/gestalt-cli", target: "gestalt"`.)

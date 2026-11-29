@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getSettings, openSettings, updateSettings } from "./settings";
+import { deferred, flush } from "./testing/dom";
+
+const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
+
+import { type CliStatus, cliText, getSettings, openSettings, updateSettings } from "./settings";
 
 const dialog = () => document.querySelector<HTMLDialogElement>("dialog.settings");
 const checkbox = () => dialog()!.querySelector<HTMLInputElement>("input[name=autoSave]")!;
 
 beforeEach(() => {
+  tauri.invoke.mockReset();
+  tauri.invoke.mockResolvedValue({ available: false });
   localStorage.clear();
   document.body.replaceChildren();
 });
@@ -77,5 +84,76 @@ describe("openSettings", () => {
     expect(dialog()).not.toBeNull();
     dialog()!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(dialog()).toBeNull();
+  });
+});
+
+describe("Command line section", () => {
+  const LINK = "/usr/local/bin/gestalt";
+  const st = (state: CliStatus["state"], available = true): CliStatus => ({ available, link: LINK, state, target: null });
+  const section = () => dialog()!.querySelector<HTMLElement>("section.cli")!;
+  const button = () => section().querySelector<HTMLButtonElement>(".cli-action")!;
+  const statusText = () => section().querySelector(".cli-status")!.textContent;
+  const error = () => section().querySelector<HTMLElement>(".cli-error")!;
+
+  it("describes each state", () => {
+    expect(cliText(st("missing"))).toEqual({ status: "Not installed.", action: "Install gestalt Command" });
+    expect(cliText(st("installed"))).toEqual({ status: `Installed at ${LINK}.`, action: "Uninstall" });
+    expect(cliText(st("stale")).action).toBe("Update");
+    expect(cliText(st("blocked"))).toEqual({ status: expect.stringContaining("another command"), action: null });
+  });
+
+  it("is hidden where the command can't be installed", async () => {
+    openSettings();
+    await flush();
+    expect(tauri.invoke).toHaveBeenCalledWith("cli_status");
+    expect(section().hidden).toBe(true);
+
+    document.body.replaceChildren();
+    tauri.invoke.mockRejectedValueOnce("no such command");
+    openSettings();
+    await flush();
+    expect(section().hidden).toBe(true);
+  });
+
+  it("installs and uninstalls, showing failures", async () => {
+    tauri.invoke.mockResolvedValueOnce(st("missing"));
+    openSettings();
+    await flush();
+    expect(section().hidden).toBe(false);
+    expect(statusText()).toBe("Not installed.");
+
+    const pending = deferred<CliStatus>();
+    tauri.invoke.mockReturnValueOnce(pending.promise);
+    button().click();
+    expect(tauri.invoke).toHaveBeenLastCalledWith("cli_install");
+    expect(button().disabled).toBe(true);
+    pending.resolve(st("installed"));
+    await flush();
+    expect(button().disabled).toBe(false);
+    expect(statusText()).toBe(`Installed at ${LINK}.`);
+    expect(button().textContent).toBe("Uninstall");
+
+    tauri.invoke.mockRejectedValueOnce("Cancelled.");
+    button().click();
+    await flush();
+    expect(tauri.invoke).toHaveBeenLastCalledWith("cli_uninstall");
+    expect(error().hidden).toBe(false);
+    expect(error().textContent).toBe("Cancelled.");
+    expect(button().textContent).toBe("Uninstall");
+
+    tauri.invoke.mockResolvedValueOnce(st("blocked"));
+    button().click();
+    await flush();
+    expect(error().hidden).toBe(true);
+    expect(button().hidden).toBe(true);
+  });
+
+  it("updates a link to another copy", async () => {
+    tauri.invoke.mockResolvedValueOnce(st("stale"));
+    openSettings();
+    await flush();
+    tauri.invoke.mockResolvedValueOnce(st("installed"));
+    button().click();
+    expect(tauri.invoke).toHaveBeenLastCalledWith("cli_install");
   });
 });

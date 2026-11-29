@@ -1,4 +1,5 @@
 mod clean;
+mod cli_install;
 mod cloud;
 mod delete;
 mod editor_window;
@@ -8,6 +9,7 @@ mod fs;
 mod git;
 mod module_info;
 mod order;
+mod os_admin;
 mod os_trash;
 mod search;
 mod shell_env;
