@@ -5,7 +5,7 @@
 use crate::cloud::{self, CloudSettings};
 use crate::shell_env::ShellEnv;
 use crate::windows::{self, Windows};
-use crate::{clean, cli_install, editor_window, file_edit, file_icon, git, initial_root, list_dir, open_root, os_trash, reload_shell_env, search, shell_env_status, system_colors, tofu, watch};
+use crate::{clean, cli_install, diff_window, editor_window, file_edit, file_icon, git, initial_root, range_diff, list_dir, open_root, os_trash, reload_shell_env, search, shell_env_status, system_colors, tofu, watch};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -133,7 +133,7 @@ fn open_folder(app: &AppHandle) {
     });
 }
 
-/// ⌘W: a secondary window (About, a file editor) is asked to close; an editor
+/// ⌘W: a secondary window (About, a file editor, a diff) is asked to close; an editor
 /// saves or confirms first. A workspace window is asked to close its front
 /// dialog, and closes itself if it has none.
 fn close_front(app: &AppHandle) {
@@ -244,6 +244,8 @@ pub fn run() {
             file_edit::file_read,
             file_edit::file_save,
             editor_window::open_file_editor,
+            diff_window::open_range_diff,
+            range_diff::git_range_diff,
             os_trash::move_to_trash,
             search::find_files,
             search::find_in_files,

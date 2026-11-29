@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@afitzgerald/hunkwork-web':
+        specifier: https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz
+        version: https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz
       '@codemirror/commands':
         specifier: ^6.11.1
         version: 6.11.1
@@ -77,6 +80,10 @@ importers:
         version: 5.1.0(@vitest/coverage-v8@5.1.0)(jsdom@31.0.0)(vite@8.3.5)
 
 packages:
+
+  '@afitzgerald/hunkwork-web@https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz':
+    resolution: {integrity: sha512-Lzfa89dLX3twZrKkWnPNqBfBTre/7aH2pU/Uo/VbnNx77QtBCmSuGQeUdC2Uji0b1cjJ1gtssccb4WxQYxce9g==, tarball: https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz}
+    version: 0.1.0
 
   '@babel/helper-string-parser@7.29.13':
     resolution: {integrity: sha512-fWegr+WsEsiMVW4KUNdIIzzMTZSzNiqhy0//6+2MRi2d5NFNsL/AYwBQW8eBnRbTBVRnDVzjaJEUqKaCWjMMdQ==}
@@ -808,6 +815,8 @@ packages:
     resolution: {integrity: sha512-JZnDKK8B0RCDw84FNdDAIpZK+JuJw+s7Lz8nksI7SIuU3UXJJslUthsi+uWBUYOwPFwW7W7PRLRfUKpxjtjFCw==}
 
 snapshots:
+
+  '@afitzgerald/hunkwork-web@https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz': {}
 
   '@babel/helper-string-parser@7.29.13': {}
 

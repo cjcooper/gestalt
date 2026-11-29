@@ -71,7 +71,7 @@ pub struct Uncommitted {
 const FIELD: char = '\x1f';
 const RECORD: char = '\x1e';
 /// Record marker first, so each record is "<fields>\x1f\n\n<changed paths>".
-const FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%D%x1f";
+pub(crate) const FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%D%x1f";
 const MODULE_FILE: &str = "main.tf";
 
 fn git_cmd(dir: &Path, env: &EnvMap) -> Command {
@@ -91,7 +91,7 @@ fn run_failed(e: std::io::Error) -> String {
     format!("Failed to run git: {e}")
 }
 
-async fn git(dir: &Path, env: &EnvMap, args: &[&str]) -> Result<String, String> {
+pub(crate) async fn git(dir: &Path, env: &EnvMap, args: &[&str]) -> Result<String, String> {
     let out = git_cmd(dir, env)
         .args(args)
         .stdin(Stdio::null())
@@ -105,7 +105,7 @@ async fn git(dir: &Path, env: &EnvMap, args: &[&str]) -> Result<String, String> 
 }
 
 /// Commits plus, for each, the paths it changed (vs. its first parent).
-fn parse_log(out: &str) -> Vec<(Commit, Vec<String>)> {
+pub(crate) fn parse_log(out: &str) -> Vec<(Commit, Vec<String>)> {
     out.split(RECORD)
         .filter(|r| !r.trim().is_empty())
         .filter_map(|r| {

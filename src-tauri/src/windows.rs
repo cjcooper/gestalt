@@ -10,7 +10,7 @@
 //! the sidebar material (dimmed when inactive, as in Finder) through the
 //! side pane and toolbar while the output pane stays opaque.
 
-use crate::{editor_window, tofu, watch};
+use crate::{diff_window, editor_window, tofu, watch};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -48,10 +48,10 @@ impl Windows {
         open.or_else(|| self.pending.lock().unwrap().get(window).cloned())
     }
 
-    /// The folder `window` works in: its own, or for a file editor window,
-    /// that of the workspace window it was opened from.
+    /// The folder `window` works in: its own, or for a file editor or diff
+    /// window, that of the workspace window it was opened from.
     pub fn workspace_root(&self, window: &str) -> Option<PathBuf> {
-        let owner = editor_window::owner(window).unwrap_or(window);
+        let owner = owner(window).unwrap_or(window);
         self.roots.lock().unwrap().get(owner).cloned()
     }
 
@@ -195,19 +195,31 @@ pub fn focused<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
         .map(|(label, _)| label)
 }
 
-/// The workspace window in front, or the one a file editor in front was
-/// opened from.
+/// The workspace window a file editor or diff window was opened from.
+fn owner(label: &str) -> Option<&str> {
+    editor_window::owner(label).or_else(|| diff_window::owner(label))
+}
+
+/// The workspace window in front, or the one a file editor or diff window
+/// in front was opened from.
 pub fn front_workspace<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     let (label, _) = app.webview_windows().into_iter().find(|(_, w)| w.is_focused().unwrap_or(false))?;
-    match editor_window::owner(&label) {
+    workspace_of(label)
+}
+
+/// The workspace window that `label` is, or that it was opened from.
+fn workspace_of(label: String) -> Option<String> {
+    match owner(&label) {
         Some(owner) => Some(owner.to_string()),
         None => is_workspace(&label).then_some(label),
     }
 }
 
-/// `window` closed: stop watching its folder, cancel its runs and drop its plans.
+/// `window` closed: stop watching its folder, cancel its runs, drop its
+/// plans and close its diff windows.
 pub fn closed<R: Runtime>(app: &AppHandle<R>, window: &str) {
     app.state::<Windows>().forget(window);
+    diff_window::close_owned(app, window);
     watch::stop(app, window);
     tofu::window_closed(&app.state::<tofu::Runs>(), window);
 }
@@ -356,6 +368,12 @@ mod tests {
         assert_eq!(windows.workspace_root("workspace-2"), Some(PathBuf::from("/b")));
         assert_eq!(windows.workspace_root(&editor_window::label_for("main", "/b/main.tf")), None);
         assert_eq!(windows.workspace_root("about"), None);
+        let diff = diff_window::label_for("workspace-2", None, "abcd");
+        assert_eq!(windows.workspace_root(&diff), Some(PathBuf::from("/b")));
+        assert_eq!(workspace_of(diff).as_deref(), Some("workspace-2"));
+        assert_eq!(workspace_of(editor).as_deref(), Some("workspace-2"));
+        assert_eq!(workspace_of("main".into()).as_deref(), Some("main"));
+        assert_eq!(workspace_of("about".into()), None);
     }
 
     #[test]

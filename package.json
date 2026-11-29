@@ -15,6 +15,7 @@
     "coverage:rust": "cd src-tauri && cargo llvm-cov --ignore-filename-regex '(src/main\\.rs|src/app\\.rs|src/os_trash\\.rs|src/os_admin\\.rs|src/system_colors/mac\\.rs|src/file_icon/mac\\.rs|src/probes/)' --fail-under-lines 100 --fail-under-functions 100"
   },
   "dependencies": {
+    "@afitzgerald/hunkwork-web": "https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-json": "^6.0.2",
