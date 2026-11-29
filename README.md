@@ -127,26 +127,41 @@ Silicon only; the script refuses to run on an Intel Mac), with
 
 ### Publishing (GitHub release + Homebrew)
 
-The Homebrew cask (`Casks/gestalt.rb` in `cjcooper/homebrew-tap`) installs
+This repo is its own Homebrew tap: the cask is
+[`Casks/gestalt.rb`](Casks/gestalt.rb), and it installs
 `https://github.com/cjcooper/gestalt/releases/download/v<version>/Gestalt_<version>_aarch64.dmg`.
+To install:
+
+```sh
+brew tap cjcooper/gestalt https://github.com/cjcooper/gestalt
+brew install --cask cjcooper/gestalt/gestalt
+```
+
+(The URL is needed because the repo isn't named `homebrew-…`.)
+
 To publish, on `main`:
 
 ```sh
 scripts/build-signed.sh                  # bump, sign, notarize, commit + tag
 scripts/publish-release.sh --dry-run     # optional: every check, nothing pushed
-scripts/publish-release.sh               # push main + tag, create the GitHub release
+scripts/publish-release.sh               # push the tag, create the release, update the cask, push main
 ```
 
 `publish-release.sh` needs `gh` logged in. It checks that a clean `main` has
 the tag `v<version>` in its history, with nothing built into the app changed
-since (only `scripts/`, `README.md` and `.github/` may change); that the dmg
-has the right name, matches its `.sha256`, and is notarized and stapled; and
-that it holds an arm64 `Gestalt.app` at that version. Then it pushes, creates
-the release marked latest (the cask's livecheck follows the latest release),
-downloads the asset again to verify its SHA-256, and prints the `version` /
-`sha256` for the cask, along with a `brew bump-cask-pr` command. `--clobber`
-replaces the assets of a release that already exists. A changed dmg means a
-new `sha256` in the cask.
+since (only `scripts/`, `Casks/`, `README.md` and `.github/` may change); that
+the dmg has the right name, matches its `.sha256`, and is notarized and
+stapled; and that it holds an arm64 `Gestalt.app` at that version. Then it
+pushes the tag, creates the release marked latest (the cask's livecheck
+follows the latest release) and downloads the asset again to verify its
+SHA-256. Only after that does it set `version` and `sha256` in the cask,
+commit it as `chore(cask): gestalt <version>` and push `main`, so the cask on
+`main` never names a release that isn't up yet. `--clobber` replaces the
+assets of a release that already exists; the cask gets the new dmg's
+`sha256` the same way.
+
+Check a cask change with `brew audit --cask --strict cjcooper/gestalt/gestalt`
+(after `brew update`, or edit the tapped copy with `brew edit --cask`).
 
 One-time setup:
 
@@ -213,7 +228,7 @@ ln -s /Applications/Gestalt.app/Contents/Resources/cli/gestalt-cli /usr/local/bi
 
 If the app moves, **Update** there points the link at its new place.
 
-(The Homebrew cask can do this with
+(The Homebrew cask in `Casks/gestalt.rb` could do this with
 `binary "#{appdir}/Gestalt.app/Contents/Resources/cli/gestalt-cli", target: "gestalt"`.)
 
 Launched without a folder, the first window opens the first of:
