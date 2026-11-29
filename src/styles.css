@@ -1545,6 +1545,191 @@ body.editor-window {
   border-width: 1px 0 0;
 }
 
+/* ---- Diff window (diff.html): Hunkwork's renderer, in Gestalt's colours ---- */
+
+body.diff-window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  --good: var(--ok);
+  --danger: var(--bad);
+  --surface: var(--bg);
+  --line: var(--border);
+  --sidebar: var(--bg-alt);
+  --diff-font-size: 12px;
+}
+.diff-toolbar code,
+.diff-range code {
+  font-size: 12px;
+}
+.diff-toolbar .hint {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.segmented {
+  display: inline-flex;
+}
+.segmented button {
+  font-size: 12px;
+  border-radius: 0;
+}
+.segmented button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.segmented button:last-child {
+  border-radius: 0 5px 5px 0;
+  margin-left: -1px;
+}
+.segmented button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.diff-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.diff-counts {
+  display: inline-flex;
+  gap: 6px;
+  font: 11px ui-monospace, SFMono-Regular, monospace;
+}
+.diff-added {
+  color: var(--ok);
+}
+.diff-removed {
+  color: var(--bad);
+}
+.diff-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.diff-side {
+  flex: none;
+  width: 280px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--bg-alt);
+  font-size: 12px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.diff-side-heading {
+  margin: 10px 10px 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.diff-commit-list,
+.diff-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.diff-commit-list li,
+.diff-file-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+.diff-commit-list li .subject,
+.diff-file-list li .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-commit-list code {
+  color: var(--muted);
+  font-size: 11px;
+}
+.diff-commit-list .icon svg,
+.diff-file-list .icon svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.diff-file-list .dir .icon svg {
+  color: var(--folder);
+}
+.diff-file-list li.file {
+  cursor: pointer;
+}
+.diff-file-list li.file:hover {
+  background: var(--bg);
+}
+.diff-file-list li.selected {
+  background: var(--selected);
+}
+.diff-status {
+  flex: none;
+  width: 14px;
+  font: 600 10px ui-monospace, SFMono-Regular, monospace;
+  text-align: center;
+  color: var(--warn);
+}
+.diff-status.added {
+  color: var(--ok);
+}
+.diff-status.deleted {
+  color: var(--bad);
+}
+.diff-status.renamed {
+  color: var(--accent);
+}
+.diff-main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+}
+.diff-main .notice {
+  margin: 0;
+}
+.diff-file {
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.diff-file-header {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  background: var(--bg-alt);
+  font: 12px ui-monospace, SFMono-Regular, monospace;
+}
+.diff-file-header .path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.diff-file-header .previous {
+  color: var(--muted);
+}
+.diff-file-body > p,
+.diff-file-body > button {
+  margin: 10px;
+}
+.diff-file .patch {
+  margin: 0;
+  border: 0;
+  border-radius: 0 0 6px 6px;
+}
+
 /* ---- Settings ---- */
 
 dialog.settings {

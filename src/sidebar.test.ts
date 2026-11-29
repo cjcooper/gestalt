@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { byId, deferred, flush, invokeRouter, loadIndexHtml } from "./testing/dom";
 
-const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
+const tauri = vi.hoisted(() => ({ invoke: vi.fn(), message: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ message: tauri.message }));
 
 type Sidebar = typeof import("./sidebar");
 
@@ -64,6 +65,7 @@ const gitLogCalls = () => tauri.invoke.mock.calls.filter(([c]) => c === "git_log
 beforeEach(() => {
   vi.resetModules();
   tauri.invoke.mockReset();
+  tauri.message.mockReset();
   localStorage.clear();
   loadIndexHtml();
 });
@@ -300,7 +302,7 @@ describe("commit list", () => {
     expect(r[0].title).toMatch(/^hash1\nAda <ada@example.com>\n/);
     expect(r[0].title).not.toMatch(/Merge/);
     expect(r[2].className).toBe("commit merge");
-    expect(r[2].title).toMatch(/\nMerge of 2 parents$/);
+    expect(r[2].title).toMatch(/\nMerge of 2 parents\nDouble-click to see its changes$/);
 
     const badges = (li: HTMLElement) => [...li.querySelectorAll(".ref")].map((b) => [b.className, b.textContent]);
     expect(badges(r[0])).toEqual([
@@ -364,6 +366,41 @@ describe("commit list", () => {
     // A new folder forgets the selection.
     await openFolder();
     expect(rows().map((r) => r.classList.contains("selected"))).toEqual([false, false]);
+  });
+
+  it("opens a row's changes on double-click: since its first parent, the row below", async () => {
+    const opened: unknown[] = [];
+    await setup({
+      git_log: () =>
+        log({
+          commits: [
+            commit(1, { isMerge: true, parents: ["hash2", "side"], subject: "Merge feature", modules: [{ path: "a", deleted: false, dependsOn: [] }] }),
+            commit(2, { parents: [] }),
+          ],
+        }),
+      open_range_diff: (args) => void opened.push(args),
+    });
+    await openFolder();
+    rows()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    rows()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await flush();
+    expect(opened).toEqual([
+      { from: "hash2", to: "hash1", title: "h1 Merge feature" },
+      { from: null, to: "hash2", title: "h2 Commit 2" },
+    ]);
+
+    // Not from its buttons (folder toggle, Plan / Apply).
+    rows()[0].querySelector(".folders-toggle")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await flush();
+    expect(opened).toHaveLength(2);
+
+    // A failure is shown.
+    handlers.open_range_diff = () => {
+      throw "No folder is open.";
+    };
+    rows()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await flush();
+    expect(tauri.message).toHaveBeenCalledWith("No folder is open.", { title: "Can't show the changes", kind: "error" });
   });
 
   it("pages with Load more, and reloads everything shown on refresh", async () => {

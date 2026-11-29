@@ -12,14 +12,16 @@ export default defineConfig(() => ({
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
-  // Three pages: the main window, the About window (src-tauri/src/app.rs) and
-  // file editor windows (src-tauri/src/editor_window.rs).
+  // Four pages: the main window, the About window (src-tauri/src/app.rs),
+  // file editor windows (src-tauri/src/editor_window.rs) and diff windows
+  // (src-tauri/src/diff_window.rs).
   build: {
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL("index.html", import.meta.url)),
         about: fileURLToPath(new URL("about.html", import.meta.url)),
         editor: fileURLToPath(new URL("editor.html", import.meta.url)),
+        diff: fileURLToPath(new URL("diff.html", import.meta.url)),
       },
     },
   },

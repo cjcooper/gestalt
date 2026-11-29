@@ -1,6 +1,7 @@
 // Side pane: resizable via the splitter, with Files and Commits tabs.
 
 import { invoke } from "@tauri-apps/api/core";
+import { message } from "@tauri-apps/plugin-dialog";
 import { icons } from "./icons";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -337,7 +338,8 @@ function commitRow(c: Commit): HTMLLIElement {
   const li = document.createElement("li");
   li.className = "commit" + (c.isMerge ? " merge" : "") + (c.hash === selectedCommit ? " selected" : "");
   li.title = `${c.hash}\n${c.authorName} <${c.authorEmail}>\n${new Date(c.date).toLocaleString()}` +
-    (c.isMerge ? `\nMerge of ${c.parents.length} parents` : "");
+    (c.isMerge ? `\nMerge of ${c.parents.length} parents` : "") +
+    "\nDouble-click to see its changes";
 
   const icon = document.createElement("span");
   icon.className = "icon";
@@ -371,7 +373,25 @@ function commitRow(c: Commit): HTMLLIElement {
     li.classList.add("selected");
     selectedCommit = c.hash;
   };
+  li.ondblclick = (ev) => {
+    // Not from double-clicking the folder toggle or Plan / Apply.
+    if ((ev.target as Element).closest("button")) return;
+    void openRangeDiff(c);
+  };
   return li;
+}
+
+/**
+ * Open the changes `c` brought in its own window. The list follows first
+ * parents, so that is everything since the row below: for a merge, the
+ * whole merged branch.
+ */
+async function openRangeDiff(c: Commit) {
+  try {
+    await invoke("open_range_diff", { from: c.parents[0] ?? null, to: c.hash, title: `${c.shortHash} ${c.subject}` });
+  } catch (e) {
+    await message(String(e), { title: "Can't show the changes", kind: "error" });
+  }
 }
 
 async function loadCommits(reset: boolean) {
