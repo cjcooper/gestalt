@@ -280,8 +280,14 @@ function handleExit(run: Run, e: ExitEvent) {
 /** ⌘F: find in the shown run's output. */
 const outputFind = createTextFind($("run-find"), $("run-output"));
 
+/** The run whose tab renderTabs last scrolled into view. */
+let revealedRunId: number | null = null;
+
 function renderTabs() {
   const tabs = $("run-tabs");
+  // Rebuilding the tabs resets the bar's scroll (WebKit clamps it to 0 while
+  // it is empty); keep the user's place.
+  const scroll = tabs.scrollLeft;
   tabs.replaceChildren(
     ...[...runs.values()].map((r) => {
       const tab = document.createElement("div");
@@ -320,6 +326,24 @@ function renderTabs() {
       return tab;
     }),
   );
+  tabs.scrollLeft = scroll;
+  // Bring a newly selected tab into view; later re-renders (output, status)
+  // leave the bar where the user scrolled it.
+  if (selectedRunId !== revealedRunId) {
+    revealedRunId = selectedRunId;
+    revealTab(tabs, tabs.querySelector<HTMLElement>(".run-tab.selected"));
+  }
+}
+
+/** Scroll the tab bar just enough to show all of tab. */
+function revealTab(bar: HTMLElement, tab: HTMLElement | null) {
+  if (!tab) return;
+  const pad = 8; // the bar's own padding, so the tab doesn't sit flush with the edge
+  const b = bar.getBoundingClientRect();
+  const t = tab.getBoundingClientRect();
+  if (t.left < b.left + pad) bar.scrollLeft -= b.left + pad - t.left;
+  // A tab wider than the bar shows its start.
+  else if (t.right > b.right - pad) bar.scrollLeft += Math.min(t.right - (b.right - pad), t.left - (b.left + pad));
 }
 
 /** Render one output line; tofu's ANSI colours carry over between lines of a stream. */

@@ -1329,6 +1329,78 @@ describe("runs", () => {
   });
 });
 
+describe("tab bar scrolling", () => {
+  /**
+   * Lay the tab bar out as WebKit would: 250px wide, 100px tabs 4px apart
+   * after 8px padding, scrolled by scrollLeft, which rebuilding resets to 0.
+   */
+  function layOutTabBar() {
+    const bar = byId("run-tabs");
+    let scroll = 0;
+    const max = () => Math.max(0, 8 + bar.children.length * 104 + 4 - 250);
+    Object.defineProperty(bar, "scrollLeft", {
+      get: () => scroll,
+      set: (v: number) => (scroll = Math.min(Math.max(0, v), max())),
+    });
+    const replace = bar.replaceChildren.bind(bar);
+    bar.replaceChildren = (...nodes) => {
+      replace();
+      scroll = 0;
+      replace(...nodes);
+    };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === bar) return new DOMRect(0, 0, 250, 37);
+      const i = [...bar.children].indexOf(this);
+      return new DOMRect(8 + i * 104 - scroll, 6, 100, 25);
+    });
+    return bar;
+  }
+
+  async function openTabs(n: number) {
+    for (let id = 1; id <= n; id++) {
+      handlers.run_plan = () => id;
+      plan(`/repo/t${id}`);
+      await flush();
+    }
+  }
+
+  it("shows a new tab at the end of the bar", async () => {
+    await bootRepo();
+    const bar = layOutTabBar();
+    await openTabs(5);
+    // Tab 5 spans 424..524: scrolled so its right edge sits 8px inside the bar.
+    expect(bar.scrollLeft).toBe(524 - 242);
+  });
+
+  it("keeps the bar's place when selecting a visible tab", async () => {
+    await bootRepo();
+    const bar = layOutTabBar();
+    await openTabs(5);
+    bar.scrollLeft = 200;
+    tabs()[3].click(); // spans 320..420: within the 208..442 shown
+    expect(selectedTab()).toBe(3);
+    expect(bar.scrollLeft).toBe(200);
+  });
+
+  it("scrolls a partly hidden tab into view when selected", async () => {
+    await bootRepo();
+    const bar = layOutTabBar();
+    await openTabs(5);
+    tabs()[2].click(); // spans 216..316 in the bar's content: its start is hidden
+    expect(bar.scrollLeft).toBe(216 - 8);
+  });
+
+  it("leaves the bar where the user scrolled it as output arrives", async () => {
+    await bootRepo();
+    const bar = layOutTabBar();
+    await openTabs(5);
+    bar.scrollLeft = 0;
+    out(5, "more");
+    exitEv(4);
+    expect(bar.scrollLeft).toBe(0);
+  });
+});
+
 describe("one tab per folder", () => {
   it("plans again in the folder's finished tab, dropping its unapplied plan", async () => {
     await bootRepo({ handlers: { discard_plan: () => undefined } });
