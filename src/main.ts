@@ -60,8 +60,11 @@ function baseName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }
 
-/** Add a run's tab, or with `replaces`, put it in that finished run's tab. */
-function registerRun(run: Run, replaces?: number) {
+/**
+ * Add a run's tab, or with `replaces`, put it in that finished run's tab.
+ * It is shown unless `select` is false (later folders of a Plan All).
+ */
+function registerRun(run: Run, replaces?: number, select = true) {
   const pending = early.get(run.id);
   early.delete(run.id);
   if (pending) run.lines.push(...pending.lines);
@@ -75,7 +78,8 @@ function registerRun(run: Run, replaces?: number) {
   } else {
     runs.set(run.id, run);
   }
-  selectRun(run.id);
+  if (select) selectRun(run.id);
+  else renderTabs();
   if (pending?.exit) handleExit(run, pending.exit);
 }
 
@@ -91,6 +95,7 @@ async function startRun(
   args: Record<string, unknown>,
   extra: Partial<Run> = {},
   replaces?: number,
+  select = true,
 ) {
   let id: number;
   try {
@@ -102,15 +107,15 @@ async function startRun(
       exit: { runId: id, code: null, success: false, cancelled: false, hasChanges: null, error: String(e), started: false },
     });
   }
-  registerRun({ id, dir, kind, status: "running", lines: [], planState: "none", ansi: new Map(), ...extra }, replaces);
+  registerRun({ id, dir, kind, status: "running", lines: [], planState: "none", ansi: new Map(), ...extra }, replaces, select);
 }
 
 /**
  * Plan in `dir`. With `applyWhenReady`, the run is an apply: init,
  * plan, confirm, then apply that saved plan, all in this one run's pane.
  */
-const startPlan = (dir: string, applyWhenReady = false, replaces?: number) =>
-  startRun(dir, applyWhenReady ? "apply" : "plan", "run_plan", { dir }, { applyWhenReady }, replaces);
+const startPlan = (dir: string, applyWhenReady = false, replaces?: number, select = true) =>
+  startRun(dir, applyWhenReady ? "apply" : "plan", "run_plan", { dir }, { applyWhenReady }, replaces, select);
 
 /** Plan/Apply asked for while the folder was busy, by folder; an apply covers a plan. */
 const queued = new Map<string, { apply: boolean }>();
@@ -133,17 +138,19 @@ function folderBusy(dir: string): boolean {
 /**
  * Plan (or apply) `dir` from the tree, a commit's folder list or an editor.
  * The folder keeps one tab: the action reuses it, waiting for whatever is
- * running there to finish first.
+ * running there to finish first. With `select` false its tab isn't brought
+ * to the front.
  */
-function requestPlan(dir: string, apply = false) {
+function requestPlan(dir: string, apply = false, select = true) {
   if (folderBusy(dir)) {
     queued.set(dir, { apply: apply || !!queued.get(dir)?.apply });
     const tab = folderTab(dir);
-    if (tab) selectRun(tab.id);
+    if (tab && select) selectRun(tab.id);
+    else renderHeader();
     return;
   }
   starting.add(dir);
-  void startPlan(dir, apply, folderTab(dir)?.id).finally(() => {
+  void startPlan(dir, apply, folderTab(dir)?.id, select).finally(() => {
     starting.delete(dir);
     runQueued(dir);
   });
@@ -152,9 +159,81 @@ function requestPlan(dir: string, apply = false) {
 /** Start the folder's waiting action once nothing else is going on there. */
 function runQueued(dir: string) {
   const next = queued.get(dir);
-  if (!next || folderBusy(dir)) return;
-  queued.delete(dir);
-  requestPlan(dir, next.apply);
+  if (next && !folderBusy(dir)) {
+    queued.delete(dir);
+    requestPlan(dir, next.apply);
+  }
+  if (planAll?.current === dir && !folderBusy(dir)) planAllNext();
+}
+
+// ---- Plan All ------------------------------------------------------------------
+
+/**
+ * The Plan All in progress: its folders are planned one at a time (each in
+ * its own tab, producers of remote state first), so inits don't race for
+ * the provider cache and the output stays readable.
+ */
+let planAll: { pending: string[]; current: string | null; done: number; total: number } | null = null;
+
+interface PlanAllModule {
+  path: string;
+  rel: string;
+  dependsOn: string[];
+}
+
+/** Plan the next folder of the Plan All, or finish it. */
+function planAllNext() {
+  const batch = planAll!;
+  const dir = batch.pending.shift();
+  if (batch.current) batch.done++;
+  batch.current = dir ?? null;
+  if (!dir) {
+    planAll = null;
+    renderHeader();
+    return;
+  }
+  // Show the first folder's tab; the rest open behind whatever is shown.
+  requestPlan(dir, false, batch.done === 0);
+  renderHeader();
+}
+
+/** Most folders the confirmation lists by name. */
+const PLAN_ALL_LISTED = 15;
+
+/** Plan every module folder at or below `dir`, after showing which. */
+async function requestPlanAll(dir: string) {
+  let modules: PlanAllModule[];
+  try {
+    modules = await invoke<PlanAllModule[]>("plan_all_scan", { dir });
+  } catch (e) {
+    await message(String(e), { title: "Plan All", kind: "error" });
+    return;
+  }
+  if (!modules.length) {
+    await message(`No OpenTofu folders (with a main.tf) at or below\n${dir}`, { title: "Plan All" });
+    return;
+  }
+  const n = modules.length;
+  const listed = modules.slice(0, PLAN_ALL_LISTED).map((m, i) => `${i + 1}. ${relName(m.path)}`);
+  if (n > PLAN_ALL_LISTED) listed.push(`…and ${n - PLAN_ALL_LISTED} more`);
+  const ok = await ask(
+    `Plan ${n} folder${n === 1 ? "" : "s"} at or below\n${relName(dir)}?\n\n${listed.join("\n")}\n\n` +
+      "They are planned one at a time, each in its own tab. Nothing is applied.",
+    { title: "Plan All", kind: "info", okLabel: "Plan All", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const dirs = modules.map((m) => m.path);
+  if (planAll) {
+    // Already planning: add the folders it doesn't have yet.
+    const have = new Set([...planAll.pending, planAll.current]);
+    const extra = dirs.filter((d) => !have.has(d));
+    planAll.pending.push(...extra);
+    planAll.total += extra.length;
+    renderHeader();
+    return;
+  }
+  planAll = { pending: dirs, current: null, done: 0, total: dirs.length };
+  planAllNext();
 }
 
 /** A failed or cancelled plan/apply can be planned again in its own tab. */
@@ -367,7 +446,8 @@ function renderHeader() {
   const status = $("run-status");
   status.className = `status ${run.status}`;
   const waiting = run === folderTab(run.dir) ? queued.get(run.dir) : undefined;
-  status.textContent = statusText(run) + (waiting ? ` · ${waiting.apply ? "apply" : "plan"} queued` : "");
+  const batch = planAll?.current === run.dir ? ` · plan all ${planAll.done + 1} of ${planAll.total}` : "";
+  status.textContent = statusText(run) + (waiting ? ` · ${waiting.apply ? "apply" : "plan"} queued` : "") + batch;
   $<HTMLButtonElement>("run-replan").hidden = !canReplan(run);
   $<HTMLButtonElement>("run-apply").hidden = run.planState !== "ready";
   $<HTMLButtonElement>("run-cancel").hidden = run.status !== "running" || run.kind === "clean";
@@ -429,8 +509,13 @@ $("run-replan").onclick = () => {
 };
 
 function cancelRun(run: Run) {
-  // Cancelling stops the folder's waiting Plan/Apply too.
+  // Cancelling stops the folder's waiting Plan/Apply too, and a Plan All on it.
   queued.delete(run.dir);
+  if (planAll?.current === run.dir) {
+    // Stop after this folder.
+    planAll.total -= planAll.pending.length;
+    planAll.pending = [];
+  }
   renderHeader();
   invoke("cancel_tofu", { runId: run.id }).catch(console.error);
 }
@@ -619,6 +704,8 @@ async function showContextMenu(dir: string, isModule: boolean, entry: DirEntry) 
         await PredefinedMenuItem.new({ item: "Separator" }),
       ]
     : [];
+  // Any folder: every module in it and below, one after another.
+  const planAllItems = entry.isDir ? [await item("Plan All Below…", () => void requestPlanAll(dir)), await separator()] : [];
   // Anything but the opened folder itself, named so a file's entry isn't
   // mistaken for its folder's.
   const trashItems =
@@ -630,6 +717,7 @@ async function showContextMenu(dir: string, isModule: boolean, entry: DirEntry) 
     items: [
       ...openItems,
       ...tofuItems,
+      ...planAllItems,
       // Any folder below the opened one: parent folders hold shared settings
       // for the modules below, but an account on the whole tree would reach
       // every module in it (the backend refuses a repository's top too).

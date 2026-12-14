@@ -133,17 +133,32 @@ mod tests {
 
     #[test]
     fn scan_command() {
+        use serde_json::json;
         let base = tmp("cmd");
         module(&base, "app", "");
-        let got = tauri::async_runtime::block_on(plan_all_scan(base.to_string_lossy().into_owned())).unwrap();
-        assert_eq!(got.len(), 1);
-        let json = serde_json::to_value(&got[0]).unwrap();
-        assert_eq!(json["rel"], "app");
-        assert_eq!(json["dependsOn"], serde_json::json!([]));
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![plan_all_scan])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let ipc = |args: serde_json::Value| {
+            let request = tauri::webview::InvokeRequest {
+                cmd: "plan_all_scan".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            };
+            tauri::test::get_ipc_response(&webview, request).map(|b| b.deserialize::<serde_json::Value>().unwrap())
+        };
 
-        let missing = base.join("missing");
-        let err = tauri::async_runtime::block_on(plan_all_scan(missing.to_string_lossy().into_owned())).unwrap_err();
-        assert!(err.contains("is not a directory"), "{err}");
+        let got = ipc(json!({ "dir": base })).unwrap();
+        assert_eq!(got, json!([{ "path": base.join("app"), "rel": "app", "dependsOn": [] }]));
+        let err = ipc(json!({ "dir": base.join("missing") })).unwrap_err();
+        assert!(err.as_str().unwrap().contains("is not a directory"), "{err}");
+        assert!(ipc(json!({})).is_err());
         fs::remove_dir_all(&base).unwrap();
     }
 }

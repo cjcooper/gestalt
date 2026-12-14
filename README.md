@@ -4,6 +4,14 @@ Desktop app (Tauri 2 + TypeScript) for running OpenTofu across a folder tree.
 Right-click a folder to `tofu plan`, `tofu apply…` (always from a reviewed,
 saved plan, with init, plan and apply all in one output pane) or `tofu init`.
 
+To plan a whole branch of the tree, right-click any folder and choose **Plan
+All Below…**. It lists every module folder (one with a `main.tf`) in it and
+below, then plans them one at a time, each in its own tab; folders whose
+state others read (`terraform_remote_state`) go first. Only the first tab
+comes forward; the header shows how far it has got, and cancelling the
+current plan stops the rest. Nothing is applied. Dotfolders, `node_modules`
+and symlinked folders are skipped.
+
 To free disk space, right-click any folder and choose **Clean .terraform
 Caches…** to remove every `.terraform` folder and `.terraform.lock.hcl` in it
 and below, or use **Workspace › Clean All .terraform Caches…** for the whole

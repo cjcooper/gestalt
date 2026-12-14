@@ -794,6 +794,8 @@ describe("context menus", () => {
       "Plan",
       "Apply…",
       "--Separator",
+      "Plan All Below…",
+      "--Separator",
       "Cloud Settings…",
       "Clean .terraform Caches…",
       "--Separator",
@@ -807,6 +809,8 @@ describe("context menus", () => {
     rightClick(row("envs"));
     await flush();
     expect(menuTexts()).toEqual([
+      "Plan All Below…",
+      "--Separator",
       "Cloud Settings…",
       "Clean .terraform Caches…",
       "--Separator",
@@ -819,7 +823,14 @@ describe("context menus", () => {
     // The opened folder itself can't be trashed from here, nor have a cloud account.
     rightClick(row("/repo"));
     await flush();
-    expect(menuTexts()).toEqual(["Clean .terraform Caches…", "--Separator", "Copy Path", "Copy Relative Path"]);
+    expect(menuTexts()).toEqual([
+      "Plan All Below…",
+      "--Separator",
+      "Clean .terraform Caches…",
+      "--Separator",
+      "Copy Path",
+      "Copy Relative Path",
+    ]);
   });
 
   it("offers a file's folder menu when right-clicking a file", async () => {
@@ -2292,5 +2303,176 @@ describe("finding files", () => {
     byId("open-root").click();
     await flush();
     expect(findInput().value).toBe("");
+  });
+});
+
+describe("Plan All", () => {
+  const mod = (rel: string) => ({ path: `/repo/${rel}`, rel, dependsOn: [] });
+  /** Answer the confirmation, then right-click `label` and choose Plan All. */
+  async function planAllFrom(label: string, ok = true) {
+    m.ask.mockResolvedValueOnce(ok);
+    rightClick(row(label));
+    await flush();
+    menuAction("Plan All Below…");
+    await flush();
+  }
+  /** run_plan hands out ids 1, 2, 3... */
+  const counting = () => {
+    let id = 0;
+    return () => ++id;
+  };
+
+  it("is offered for folders only", async () => {
+    await bootRepo();
+    rightClick(row("README.md"));
+    await flush();
+    expect(menuTexts()).not.toContain("Plan All Below…");
+  });
+
+  it("reports a failed scan, or nothing to plan, without asking", async () => {
+    await bootRepo({
+      handlers: {
+        plan_all_scan: () => {
+          throw "/repo/envs is not a directory";
+        },
+      },
+    });
+    await planAllFrom("envs");
+    expect(m.message).toHaveBeenLastCalledWith("/repo/envs is not a directory", { title: "Plan All", kind: "error" });
+
+    handlers.plan_all_scan = () => [];
+    await planAllFrom("envs");
+    expect(m.message).toHaveBeenLastCalledWith("No OpenTofu folders (with a main.tf) at or below\n/repo/envs", { title: "Plan All" });
+    expect(m.ask).not.toHaveBeenCalled();
+    expect(invoked("run_plan")).toEqual([]);
+    m.ask.mockReset();
+  });
+
+  it("plans nothing when the confirmation is cancelled", async () => {
+    await bootRepo({ handlers: { plan_all_scan: () => [mod("envs/prod")] } });
+    await planAllFrom("envs", false);
+    expect(invoked("plan_all_scan")).toEqual([{ dir: "/repo/envs" }]);
+    expect(m.ask.mock.lastCall![0]).toBe(
+      "Plan 1 folder at or below\nenvs?\n\n1. envs/prod\n\nThey are planned one at a time, each in its own tab. Nothing is applied.",
+    );
+    expect(invoked("run_plan")).toEqual([]);
+  });
+
+  it("lists at most 15 folders in the confirmation", async () => {
+    const many = Array.from({ length: 17 }, (_, i) => mod(`m${String(i).padStart(2, "0")}`));
+    await bootRepo({ handlers: { plan_all_scan: () => many } });
+    await planAllFrom("/repo", false);
+    const text = m.ask.mock.lastCall![0] as string;
+    expect(text.startsWith("Plan 17 folders at or below\nrepo?\n\n1. m00\n")).toBe(true);
+    expect(text).toContain("15. m14\n…and 2 more\n\n");
+    expect(text).not.toContain("m15");
+  });
+
+  it("plans each folder in turn, showing only the first", async () => {
+    await bootRepo({ handlers: { plan_all_scan: () => [mod("net"), mod("app"), mod("db")], run_plan: counting() } });
+    await planAllFrom("/repo");
+    expect(invoked("run_plan")).toEqual([{ dir: "/repo/net" }]);
+    expect(tabLabels()).toEqual(["plan · net"]);
+    expect(status()).toBe("running… · plan all 1 of 3");
+
+    exitEv(1, { hasChanges: true });
+    await flush();
+    expect(invoked("run_plan")).toEqual([{ dir: "/repo/net" }, { dir: "/repo/app" }]);
+    expect(tabLabels()).toEqual(["plan · net", "plan · app"]);
+    expect(selectedTab()).toBe(0);
+    expect(status()).not.toContain("plan all");
+    tabs()[1].click();
+    expect(status()).toBe("running… · plan all 2 of 3");
+
+    // A failed plan doesn't stop the rest.
+    exitEv(2, { success: false, code: 1 });
+    await flush();
+    expect(invoked("run_plan")).toHaveLength(3);
+    exitEv(3);
+    await flush();
+    expect(tabLabels()).toEqual(["plan · net", "plan · app", "plan · db"]);
+    expect(invoked("run_plan")).toHaveLength(3);
+    tabs()[2].click();
+    expect(status()).not.toContain("plan all");
+  });
+
+  it("moves on when a folder's plan can't start", async () => {
+    let calls = 0;
+    await bootRepo({
+      handlers: {
+        plan_all_scan: () => [mod("a"), mod("b")],
+        run_plan: () => {
+          if (++calls === 1) throw "no tofu";
+          return 7;
+        },
+      },
+    });
+    await planAllFrom("/repo");
+    expect(invoked("run_plan")).toEqual([{ dir: "/repo/a" }, { dir: "/repo/b" }]);
+    expect(tabLabels()).toEqual(["plan · a", "plan · b"]);
+  });
+
+  it("waits for a folder that is busy, without bringing its tab forward", async () => {
+    await bootRepo({ handlers: { plan_all_scan: () => [mod("a"), mod("b")], run_plan: counting() } });
+    plan("/repo/b");
+    await flush();
+    plan("/repo/x");
+    await flush();
+    expect(selectedTab()).toBe(1);
+
+    await planAllFrom("/repo");
+    expect(invoked("run_plan").map((a) => a!.dir)).toEqual(["/repo/b", "/repo/x", "/repo/a"]);
+    expect(selectedTab()).toBe(2);
+    exitEv(3);
+    await flush();
+    // b is still running: its plan waits, and its tab stays behind.
+    expect(invoked("run_plan")).toHaveLength(3);
+    expect(selectedTab()).toBe(2);
+    tabs()[0].click();
+    expect(status()).toBe("running… · plan queued · plan all 2 of 2");
+
+    exitEv(1);
+    await flush();
+    expect(invoked("run_plan").map((a) => a!.dir)).toEqual(["/repo/b", "/repo/x", "/repo/a", "/repo/b"]);
+    exitEv(4);
+    await flush();
+    expect(invoked("run_plan")).toHaveLength(4);
+  });
+
+  it("adds only new folders to one already going", async () => {
+    await bootRepo({ handlers: { plan_all_scan: () => [mod("a"), mod("b")], run_plan: counting() } });
+    await planAllFrom("/repo");
+    handlers.plan_all_scan = () => [mod("a"), mod("b"), mod("c")];
+    await planAllFrom("/repo");
+    expect(invoked("run_plan")).toHaveLength(1);
+    expect(status()).toBe("running… · plan all 1 of 3");
+    for (const id of [1, 2, 3]) {
+      exitEv(id);
+      await flush();
+    }
+    expect(invoked("run_plan").map((a) => a!.dir)).toEqual(["/repo/a", "/repo/b", "/repo/c"]);
+  });
+
+  it("stops after the folder whose run is cancelled", async () => {
+    await bootRepo({
+      handlers: { plan_all_scan: () => [mod("a"), mod("b"), mod("c")], run_plan: counting(), cancel_tofu: () => undefined },
+    });
+    await planAllFrom("/repo");
+    byId("run-cancel").click();
+    expect(invoked("cancel_tofu")).toEqual([{ runId: 1 }]);
+    expect(status()).toBe("running… · plan all 1 of 1");
+    exitEv(1, { cancelled: true, success: false });
+    await flush();
+    expect(invoked("run_plan")).toHaveLength(1);
+
+    // Cancelling a run outside a Plan All leaves the next one alone.
+    handlers.plan_all_scan = () => [mod("c")];
+    plan("/repo/x");
+    await flush();
+    await planAllFrom("/repo");
+    tabs()[1].click();
+    byId("run-cancel").click();
+    tabs()[2].click();
+    expect(status()).toBe("running… · plan all 1 of 1");
   });
 });
