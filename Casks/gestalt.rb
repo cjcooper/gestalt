@@ -16,6 +16,7 @@ cask "gestalt" do
   depends_on :macos
 
   app "Gestalt.app"
+  binary "#{appdir}/Gestalt.app/Contents/Resources/cli/gestalt-cli", target: "gestalt"
 
   uninstall quit: "com.it-problems.gestalt"
 
