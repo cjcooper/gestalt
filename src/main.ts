@@ -46,6 +46,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const LAST_ROOT_KEY = "gestalt.lastRoot";
 const IS_MAC = navigator.userAgent.includes("Mac");
 document.documentElement.dataset.platform = IS_MAC ? "mac" : "other";
+/** File › Close (CmdOrCtrl+W) closes the selected run tab: ⌘W on macOS, Ctrl+W elsewhere. */
+const CLOSE_TAB_KEYS = IS_MAC ? "⌘W" : "Ctrl+W";
 
 function relName(dir: string): string {
   const root = currentRoot;
@@ -391,7 +393,7 @@ function renderTabs() {
       const close = document.createElement("button");
       close.className = "run-tab-close";
       close.innerHTML = icons.x;
-      close.title = "Close";
+      close.title = `Close (${CLOSE_TAB_KEYS})`;
       close.setAttribute("aria-label", `Close ${r.kind} · ${relName(r.dir)}`);
       // A running tab can't be closed; Cancel it first.
       close.hidden = r.status === "running";
@@ -611,7 +613,7 @@ async function showTabMenu(run: Run) {
       await menuItem("Show Folder in Files", () => void reveal(run.dir)),
       await separator(),
       // A running tab can't be closed; Cancel it first.
-      await menuItem("Close Tab", () => closeRun(run), run.status !== "running"),
+      await menuItem("Close Tab", () => closeRun(run), run.status !== "running", "CmdOrCtrl+W"),
       await menuItem("Close Other Tabs", () => others.forEach(closeRun), others.length > 0),
     ],
   });
@@ -651,9 +653,14 @@ listen<PlanRequest>(PLAN_EVENT, ({ payload }) => {
   void appWindow.setFocus();
 });
 
-// File › Close (⌘W): the front dialog, else the window.
+// File › Close (⌘W on macOS, Ctrl+W elsewhere): the front dialog, else the
+// selected run tab, else (no tabs) the window. A running tab stays: Cancel
+// it first, as with its close button.
 listen("menu://close", () => {
-  if (!closeFrontDialog()) void appWindow.close();
+  if (closeFrontDialog()) return;
+  const run = selectedRunId != null ? runs.get(selectedRunId) : undefined;
+  if (!run) void appWindow.close();
+  else if (run.status !== "running") closeRun(run);
 });
 
 // Workspace menu items, sent to the window in front.

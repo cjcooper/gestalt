@@ -685,6 +685,34 @@ describe("folder tree", () => {
     expect(m.windowClose).toHaveBeenCalledTimes(1);
   });
 
+  it("closes the selected run tab on ⌘W / Ctrl+W before the window", async () => {
+    let id = 1;
+    await bootRepo({ handlers: { run_plan: () => id++ } });
+    plan("/repo/envs/prod");
+    await flush();
+    plan("/repo/envs");
+    await flush();
+    // A dialog in front goes first.
+    m.closeFrontDialog.mockReturnValueOnce(true);
+    emit("menu://close");
+    expect(tabLabels()).toEqual(["plan · envs/prod", "plan · envs"]);
+    // A running tab stays (Cancel it first), and so does the window.
+    emit("menu://close");
+    expect(tabLabels()).toEqual(["plan · envs/prod", "plan · envs"]);
+    expect(m.windowClose).not.toHaveBeenCalled();
+    exitEv(1);
+    exitEv(2);
+    emit("menu://close");
+    expect(tabLabels()).toEqual(["plan · envs/prod"]);
+    expect(selectedTab()).toBe(0);
+    emit("menu://close");
+    expect(tabLabels()).toEqual([]);
+    expect(m.windowClose).not.toHaveBeenCalled();
+    // No tabs left: the window.
+    emit("menu://close");
+    expect(m.windowClose).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the window open if one of its editor windows won't close", async () => {
     m.windowLabel = "workspace-2";
     await bootRepo();
@@ -1029,6 +1057,7 @@ describe("runs", () => {
     expect(tabs()[0].title).toBe("/repo/envs/prod");
     expect(closeButton(0).hidden).toBe(true);
     expect(closeButton(0).getAttribute("aria-label")).toBe("Close plan · envs/prod");
+    expect(closeButton(0).title).toBe("Close (Ctrl+W)");
     // Label first, close button second, off macOS.
     expect([...tabs()[0].children].map((c) => c.className)).toEqual(["run-tab-label", "run-tab-close"]);
     expect(byId("run-header").hidden).toBe(false);
@@ -1066,6 +1095,7 @@ describe("runs", () => {
     plan("/repo/envs/prod");
     await flush();
     expect([...tabs()[0].children].map((c) => c.className)).toEqual(["run-tab-close", "run-tab-label"]);
+    expect(closeButton(0).title).toBe("Close (⌘W)");
   });
 
   it("labels runs relative to the open folder", async () => {
@@ -2156,6 +2186,7 @@ describe("output and tab menus", () => {
     ]);
     // Running: Cancel it first.
     expect(item("Close Tab").enabled).toBe(false);
+    expect(item("Close Tab").accelerator).toBe("CmdOrCtrl+W");
     expect(item("Close Other Tabs").enabled).toBe(true);
     m.writeText.mockResolvedValue(undefined);
     menuAction("Copy Folder Path");

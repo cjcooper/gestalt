@@ -22,8 +22,9 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 ///
 /// File › Open… (⌘O) picks a folder to open, see [`open_folder`].
 ///
-/// The standard Close Window items (⌘W) are swapped for one that closes the
-/// front in-app window (a file editor or dialog) first, see [`close_front`].
+/// The standard Close Window items (⌘W on macOS, Ctrl+W elsewhere) are
+/// swapped for one that closes the front in-app window (a file editor or
+/// dialog) or run tab first, see [`close_front`].
 ///
 /// The standard Quit item (⌘Q) is swapped for one that asks first while tofu
 /// runs, see [`quit`]: the standard one ends the app without telling it.
@@ -133,9 +134,10 @@ fn open_folder(app: &AppHandle) {
     });
 }
 
-/// ⌘W: a secondary window (About, a file editor, a diff) is asked to close; an editor
-/// saves or confirms first. A workspace window is asked to close its front
-/// dialog, and closes itself if it has none.
+/// ⌘W (Ctrl+W off macOS): a secondary window (About, a file editor, a diff)
+/// is asked to close; an editor saves or confirms first. A workspace window
+/// is asked to close its front dialog, else its selected run tab, and closes
+/// itself if it has neither.
 fn close_front(app: &AppHandle) {
     let Some((label, window)) = app.webview_windows().into_iter().find(|(_, w)| w.is_focused().unwrap_or(false)) else {
         return;
