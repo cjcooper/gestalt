@@ -12,6 +12,7 @@ mod module_info;
 mod order;
 mod os_admin;
 mod os_trash;
+mod plan_all;
 mod range_diff;
 mod search;
 mod shell_env;
