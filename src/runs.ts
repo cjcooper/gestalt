@@ -90,6 +90,16 @@ export function describeClean(s: CleanSummary): string {
 
 // ---- Run status ----------------------------------------------------------------
 
+/** A plan or apply that finished cleanly with nothing to change. */
+export function hasNoChanges(run: Run): boolean {
+  return (
+    (run.kind === "plan" || run.kind === "apply") &&
+    run.status === "succeeded" &&
+    run.planState !== "applied" &&
+    run.exit?.hasChanges === false
+  );
+}
+
 /** The short status shown in a run's header. */
 export function statusText(run: Run): string {
   if (run.kind === "clean") {

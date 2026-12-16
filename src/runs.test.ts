@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeClean, formatBytes, planSummary, statusText, type ExitEvent, type Run } from "./runs";
+import { describeClean, formatBytes, hasNoChanges, planSummary, statusText, type ExitEvent, type Run } from "./runs";
 
 const PLAN_LINE = "Plan: 1 to add, 0 to change, 0 to destroy.";
 
@@ -62,6 +62,24 @@ describe("describeClean", () => {
     expect(describeClean(summary(1))).toBe("1 .terraform folder (2.0 KB)");
     expect(describeClean(summary(3))).toBe("3 .terraform folders (2.0 KB)");
     expect(describeClean(summary(1, 10))).toBe("1 .terraform folder (10 bytes)");
+  });
+});
+
+describe("hasNoChanges", () => {
+  it("is true for a plan or apply that succeeded with nothing to change", () => {
+    expect(hasNoChanges(run({ exit: exit({ hasChanges: false }) }))).toBe(true);
+    expect(hasNoChanges(run({ kind: "apply", exit: exit({ hasChanges: false }) }))).toBe(true);
+  });
+
+  it("is false for changes, applied plans, failures, running and other kinds", () => {
+    expect(hasNoChanges(run({ exit: exit({ hasChanges: true }), planState: "ready" }))).toBe(false);
+    expect(hasNoChanges(run({ kind: "apply", planState: "applied", exit: exit({ hasChanges: false }) }))).toBe(false);
+    expect(hasNoChanges(run({ status: "failed", exit: exit({ success: false, hasChanges: false }) }))).toBe(false);
+    expect(hasNoChanges(run({ status: "cancelled", exit: exit({ cancelled: true, hasChanges: false }) }))).toBe(false);
+    expect(hasNoChanges(run({ status: "running" }))).toBe(false);
+    expect(hasNoChanges(run({ kind: "import", exit: exit({ hasChanges: false }) }))).toBe(false);
+    expect(hasNoChanges(run({ kind: "clean", exit: exit({ hasChanges: false }) }))).toBe(false);
+    expect(hasNoChanges(run())).toBe(false);
   });
 });
 

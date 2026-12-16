@@ -18,6 +18,7 @@ import { createTextFind } from "./textFind";
 import {
   describeClean,
   formatBytes,
+  hasNoChanges,
   planSummary,
   statusText,
   type CleanSummary,
@@ -606,6 +607,7 @@ async function showOutputMenu(run: Run) {
 /** Right-click on a run's tab. */
 async function showTabMenu(run: Run) {
   const others = [...runs.values()].filter((r) => r !== run && r.status !== "running");
+  const unchanged = [...runs.values()].filter(hasNoChanges);
   const menu = await Menu.new({
     items: [
       ...(await runActionItems(run)),
@@ -615,6 +617,7 @@ async function showTabMenu(run: Run) {
       // A running tab can't be closed; Cancel it first.
       await menuItem("Close Tab", () => closeRun(run), run.status !== "running", "CmdOrCtrl+W"),
       await menuItem("Close Other Tabs", () => others.forEach(closeRun), others.length > 0),
+      await menuItem("Close Tabs with No Changes", () => unchanged.forEach(closeRun), unchanged.length > 0),
     ],
   });
   await menu.popup();

@@ -2183,7 +2183,9 @@ describe("output and tab menus", () => {
       "--Separator",
       "Close Tab",
       "Close Other Tabs",
+      "Close Tabs with No Changes",
     ]);
+    expect(item("Close Tabs with No Changes").enabled).toBe(false);
     // Running: Cancel it first.
     expect(item("Close Tab").enabled).toBe(false);
     expect(item("Close Tab").accelerator).toBe("CmdOrCtrl+W");
@@ -2204,6 +2206,30 @@ describe("output and tab menus", () => {
     expect(item("Close Tab").enabled).toBe(true);
     menuAction("Close Tab");
     expect(tabLabels()).toEqual([]);
+  });
+
+  it("closes the tabs whose plan or apply had no changes", async () => {
+    let id = 1;
+    await bootRepo({ handlers: { run_plan: () => id++ } });
+    plan("/repo/envs/prod");
+    plan("/repo/envs");
+    plan("/repo/empty");
+    plan("/repo/envs/dev");
+    await flush();
+    exitEv(1, { hasChanges: false });
+    exitEv(2, { hasChanges: true });
+    exitEv(3, { success: false, code: 1, hasChanges: false });
+    // 4 still running.
+
+    rightClick(tabs()[1]);
+    await flush();
+    expect(item("Close Tabs with No Changes").enabled).toBe(true);
+    menuAction("Close Tabs with No Changes");
+    expect(tabLabels()).toEqual(["plan · envs", "plan · empty", "plan · envs/dev"]);
+
+    rightClick(tabs()[0]);
+    await flush();
+    expect(item("Close Tabs with No Changes").enabled).toBe(false);
   });
 
   it("shows a run's folder in the tree", async () => {
