@@ -1,6 +1,6 @@
 [package]
 name = "gestalt"
-version = "0.1.23"
+version = "0.1.24"
 description = "Desktop runner for OpenTofu across a folder tree"
 authors = ["Chris Cooper"]
 license = "MIT"
