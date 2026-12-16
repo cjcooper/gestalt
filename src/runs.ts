@@ -70,7 +70,6 @@ export function planSummary(run: Run): string | undefined {
 export interface CleanSummary {
   paths: string[];
   dirs: number;
-  files: number;
   bytes: number;
   errors: string[];
 }
@@ -86,10 +85,7 @@ export function formatBytes(n: number): string {
 }
 
 export function describeClean(s: CleanSummary): string {
-  const parts = [];
-  if (s.dirs) parts.push(`${s.dirs} .terraform folder${s.dirs === 1 ? "" : "s"}`);
-  if (s.files) parts.push(`${s.files} .terraform.lock.hcl file${s.files === 1 ? "" : "s"}`);
-  return `${parts.join(" and ")} (${formatBytes(s.bytes)})`;
+  return `${s.dirs} .terraform folder${s.dirs === 1 ? "" : "s"} (${formatBytes(s.bytes)})`;
 }
 
 // ---- Run status ----------------------------------------------------------------

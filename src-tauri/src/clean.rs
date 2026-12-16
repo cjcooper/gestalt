@@ -1,8 +1,8 @@
 //! Cleaning OpenTofu/Terraform caches out of a folder tree to free disk space,
-//! like the infra repo's `cleanup-terraform-caches` script: every `.terraform`
-//! directory (providers, downloaded modules) and `.terraform.lock.hcl` file at
-//! or below a folder. `tofu init` (which plan runs automatically when
-//! `.terraform` is missing) recreates them.
+//! every `.terraform` directory (providers, downloaded modules) at or below a
+//! folder. `tofu init` (which plan runs automatically when `.terraform` is
+//! missing) recreates them. `.terraform.lock.hcl` files are kept: they pin the
+//! provider versions and checksums and belong in version control.
 
 use crate::tofu::Runs;
 use serde::Serialize;
@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 const CACHE_DIR: &str = ".terraform";
-const LOCK_FILE: &str = ".terraform.lock.hcl";
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +17,6 @@ pub struct CleanSummary {
     /// Everything found (scan) or removed (clean), in walk order.
     pub paths: Vec<String>,
     pub dirs: usize,
-    pub files: usize,
     pub bytes: u64,
     /// Paths that couldn't be removed, with the reason.
     pub errors: Vec<String>,
@@ -35,47 +33,42 @@ fn size_of(path: &Path) -> u64 {
     std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| size_of(&e.path())).sum()
 }
 
-/// Cache dirs and lock files at or below `dir`. Symlinked folders aren't
-/// followed (they may point outside `dir`), and `.git` is skipped.
-fn find(dir: &Path, out: &mut Vec<(PathBuf, bool)>) {
+/// Cache dirs at or below `dir`. Symlinked folders aren't followed (they may
+/// point outside `dir`), and `.git` is skipped.
+fn find(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let Ok(ft) = e.file_type() else { continue };
+        if !ft.is_dir() {
+            continue;
+        }
         let name = e.file_name();
-        if ft.is_dir() {
-            if name == CACHE_DIR {
-                out.push((e.path(), true)); // removed whole; don't look inside
-            } else if name != ".git" {
-                find(&e.path(), out);
-            }
-        } else if ft.is_file() && name == LOCK_FILE {
-            out.push((e.path(), false));
+        if name == CACHE_DIR {
+            out.push(e.path()); // removed whole; don't look inside
+        } else if name != ".git" {
+            find(&e.path(), out);
         }
     }
 }
 
-fn scan(dir: &Path) -> Vec<(PathBuf, bool, u64)> {
+fn scan(dir: &Path) -> Vec<(PathBuf, u64)> {
     let mut found = Vec::new();
     find(dir, &mut found);
     found
         .into_iter()
-        .map(|(p, is_dir)| {
+        .map(|p| {
             let size = size_of(&p);
-            (p, is_dir, size)
+            (p, size)
         })
         .collect()
 }
 
-fn summarize(items: impl IntoIterator<Item = (PathBuf, bool, u64)>) -> CleanSummary {
+fn summarize(items: impl IntoIterator<Item = (PathBuf, u64)>) -> CleanSummary {
     let mut s = CleanSummary::default();
-    for (p, is_dir, size) in items {
+    for (p, size) in items {
         s.paths.push(p.to_string_lossy().into_owned());
-        if is_dir {
-            s.dirs += 1
-        } else {
-            s.files += 1
-        }
+        s.dirs += 1;
         s.bytes += size;
     }
     s
@@ -85,10 +78,7 @@ fn clean(dir: &Path) -> CleanSummary {
     let mut errors = Vec::new();
     let removed: Vec<_> = scan(dir)
         .into_iter()
-        .filter(|(p, is_dir, _)| {
-            let r = if *is_dir { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
-            r.map_err(|e| errors.push(format!("{}: {e}", p.display()))).is_ok()
-        })
+        .filter(|(p, _)| std::fs::remove_dir_all(p).map_err(|e| errors.push(format!("{}: {e}", p.display()))).is_ok())
         .collect();
     CleanSummary { errors, ..summarize(removed) }
 }
@@ -120,7 +110,7 @@ pub async fn clean_scan(dir: String) -> Result<CleanSummary, String> {
     blocking(move || summarize(scan(&dir))).await
 }
 
-/// Remove every `.terraform` dir and `.terraform.lock.hcl` at or below `dir`.
+/// Remove every `.terraform` dir at or below `dir`, keeping lock files.
 /// Refused while tofu is running anywhere in that tree: it'd pull the
 /// providers out from under it.
 #[tauri::command]
@@ -157,14 +147,14 @@ mod tests {
 
         let dev = base.join("dev");
         let preview = summarize(scan(&dev));
-        assert_eq!((preview.dirs, preview.files, preview.bytes), (2, 1, 122));
+        assert_eq!((preview.dirs, preview.bytes), (2, 112));
         assert!(dev.join("app/.terraform").exists(), "scan removes nothing");
 
         let done = clean(&dev);
         assert!(done.errors.is_empty());
-        assert_eq!((done.dirs, done.files, done.bytes), (2, 1, 122));
+        assert_eq!((done.dirs, done.bytes), (2, 112));
         assert!(!dev.join("app/.terraform").exists());
-        assert!(!dev.join("app/.terraform.lock.hcl").exists());
+        assert!(dev.join("app/.terraform.lock.hcl").exists(), "lock files are kept");
         assert!(!dev.join("net/.terraform").exists());
         assert!(dev.join("app/main.tf").exists());
         assert!(dev.join("app/terraform.lock.hcl").exists());
@@ -174,7 +164,8 @@ mod tests {
 
         // From the top, .git is left alone.
         let all = clean(&base);
-        assert_eq!((all.dirs, all.files), (1, 1));
+        assert_eq!(all.dirs, 1);
+        assert!(base.join(".terraform.lock.hcl").exists());
         assert!(base.join(".git/.terraform/x").exists());
         fs::remove_dir_all(&base).unwrap();
     }
@@ -210,9 +201,9 @@ mod tests {
         let done = clean(&base);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         // Only what was actually removed is counted; the rest are errors.
-        assert_eq!((done.dirs, done.files), (1, 0));
+        assert_eq!(done.dirs, 1);
         assert_eq!(done.paths, [base.join("open/.terraform").to_string_lossy()]);
-        assert_eq!(done.errors.len(), 2, "{:?}", done.errors);
+        assert_eq!(done.errors.len(), 1, "{:?}", done.errors);
         assert!(done.errors.iter().all(|e| e.starts_with(&*locked.to_string_lossy())));
         assert!(locked.join(".terraform.lock.hcl").exists());
         fs::remove_dir_all(&base).unwrap();
@@ -295,13 +286,15 @@ mod tests {
 
         let dir = json!({ "dir": base });
         let preview = ipc(&webview, "clean_scan", dir.clone()).unwrap();
-        assert_eq!((&preview["dirs"], &preview["files"], &preview["bytes"]), (&json!(1), &json!(1), &json!(6)));
+        assert_eq!((&preview["dirs"], &preview["bytes"]), (&json!(1), &json!(4)));
+        assert!(preview.get("files").is_none());
         assert!(base.join("app/.terraform").exists());
 
         let done = ipc(&webview, "clean_caches", dir).unwrap();
-        assert_eq!(done["paths"].as_array().unwrap().len(), 2);
+        assert_eq!(done["paths"], json!([base.join("app/.terraform")]));
         assert_eq!(done["errors"], json!([]));
-        assert!(!base.join("app/.terraform").exists() && !base.join("app/.terraform.lock.hcl").exists());
+        assert!(!base.join("app/.terraform").exists());
+        assert!(base.join("app/.terraform.lock.hcl").exists());
         assert!(base.join("app/main.tf").exists());
         fs::remove_dir_all(&base).unwrap();
     }
