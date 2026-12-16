@@ -1757,7 +1757,7 @@ describe("applying a plan", () => {
 });
 
 describe("cleaning caches", () => {
-  const found = { paths: ["/repo/a/.terraform", "/repo/b/.terraform.lock.hcl"], dirs: 1, files: 1, bytes: 2048, errors: [] };
+  const found = { paths: ["/repo/a/.terraform", "/repo/b/.terraform"], dirs: 2, bytes: 2048, errors: [] };
 
   async function cleanFrom(handlersExtra: Record<string, Handler>) {
     await bootRepo({ handlers: handlersExtra });
@@ -1784,8 +1784,8 @@ describe("cleaning caches", () => {
   });
 
   it("says when there's nothing to clean", async () => {
-    await cleanFrom({ clean_scan: () => ({ ...found, paths: [], dirs: 0, files: 0, bytes: 0 }) });
-    expect(m.message).toHaveBeenCalledWith("No .terraform folders or lock files under\n/repo", { title: "Clean caches" });
+    await cleanFrom({ clean_scan: () => ({ ...found, paths: [], dirs: 0, bytes: 0 }) });
+    expect(m.message).toHaveBeenCalledWith("No .terraform folders under\n/repo", { title: "Clean caches" });
     expect(m.ask).not.toHaveBeenCalled();
   });
 
@@ -1793,7 +1793,7 @@ describe("cleaning caches", () => {
     m.ask.mockResolvedValueOnce(false);
     await cleanFrom({ clean_scan: () => found });
     expect(m.ask).toHaveBeenCalledWith(
-      "Remove 1 .terraform folder and 1 .terraform.lock.hcl file (2.0 KB) under\n/repo?\n\n" +
+      "Remove 2 .terraform folders (2.0 KB) under\n/repo?\n\n" +
         "The next plan in each module runs tofu init to download them again.",
       { title: "Clean caches", kind: "warning", okLabel: "Remove", cancelLabel: "Cancel" },
     );
@@ -1813,7 +1813,7 @@ describe("cleaning caches", () => {
     done.resolve({ ...found, errors: [] });
     await flush();
     expect(output().innerHTML).toBe(
-      "removed a/.terraform\nremoved b/.terraform.lock.hcl\n" + '<span class="gestalt">Freed 2.0 KB.\n</span>',
+      "removed a/.terraform\nremoved b/.terraform\n" + '<span class="gestalt">Freed 2.0 KB.\n</span>',
     );
     expect(status()).toBe("freed 2.0 KB");
     expect(tabs()[0].className).toBe("run-tab succeeded selected");

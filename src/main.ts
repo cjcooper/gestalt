@@ -251,8 +251,8 @@ async function startImport(dir: string) {
 }
 
 /**
- * Remove every .terraform folder and .terraform.lock.hcl at or below `dir`
- * (the infra repo's cleanup-terraform-caches), after showing what will go.
+ * Remove every .terraform folder at or below `dir`, after showing what will
+ * go. .terraform.lock.hcl files are kept: they belong in version control.
  * The result is listed in its own run tab.
  */
 async function cleanCaches(dir: string) {
@@ -264,7 +264,7 @@ async function cleanCaches(dir: string) {
     return;
   }
   if (!found.paths.length) {
-    await message(`No .terraform folders or lock files under\n${dir}`, { title: "Clean caches" });
+    await message(`No .terraform folders under\n${dir}`, { title: "Clean caches" });
     return;
   }
   const ok = await ask(

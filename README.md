@@ -13,9 +13,11 @@ current plan stops the rest. Nothing is applied. Dotfolders, `node_modules`
 and symlinked folders are skipped.
 
 To free disk space, right-click any folder and choose **Clean .terraform
-Caches…** to remove every `.terraform` folder and `.terraform.lock.hcl` in it
-and below, or use **Workspace › Clean All .terraform Caches…** for the whole
-opened folder. The next plan re-runs `tofu init` to download them again.
+Caches…** to remove every `.terraform` folder in it and below, or use
+**Workspace › Clean All .terraform Caches…** for the whole opened folder. The
+next plan re-runs `tofu init` to download them again. `.terraform.lock.hcl`
+files are left alone: they pin provider versions and belong in version
+control.
 
 Right-click a file or folder and choose **Move "…" to Trash…** to delete it
 (after a confirmation; it goes to the system Trash, so it can be restored).

@@ -56,13 +56,12 @@ describe("formatBytes", () => {
 });
 
 describe("describeClean", () => {
-  const summary = (dirs: number, files: number, bytes = 2048) => ({ paths: [], dirs, files, bytes, errors: [] });
+  const summary = (dirs: number, bytes = 2048) => ({ paths: [], dirs, bytes, errors: [] });
 
-  it("names folders and lock files with plurals", () => {
-    expect(describeClean(summary(1, 0))).toBe("1 .terraform folder (2.0 KB)");
-    expect(describeClean(summary(3, 0))).toBe("3 .terraform folders (2.0 KB)");
-    expect(describeClean(summary(0, 1, 10))).toBe("1 .terraform.lock.hcl file (10 bytes)");
-    expect(describeClean(summary(2, 5))).toBe("2 .terraform folders and 5 .terraform.lock.hcl files (2.0 KB)");
+  it("names folders with plurals", () => {
+    expect(describeClean(summary(1))).toBe("1 .terraform folder (2.0 KB)");
+    expect(describeClean(summary(3))).toBe("3 .terraform folders (2.0 KB)");
+    expect(describeClean(summary(1, 10))).toBe("1 .terraform folder (10 bytes)");
   });
 });
 
