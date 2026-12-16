@@ -14,7 +14,8 @@
 #     and nothing built into the app changed since (only scripts/, Casks/,
 #     README.md or .github/ may, so fixing these after a build is fine);
 #   - the dmg is Gestalt_<version>_aarch64.dmg, is signed, notarized and
-#     stapled, and holds Gestalt.app at version <version> for arm64;
+#     stapled, and holds Gestalt.app at version <version> for arm64, with
+#     the gestalt command the cask links (Contents/Resources/cli/gestalt-cli);
 #   - the .sha256 next to it matches the dmg.
 # Then it pushes the tag, creates the release marked "latest" (the cask's
 # livecheck uses :github_latest) and downloads the asset again to verify its
@@ -37,7 +38,7 @@ while (( $# )); do
   case "$1" in
     --dry-run) dry_run=1 ;;
     --clobber) clobber=1 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
   shift
@@ -109,6 +110,9 @@ exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable
 [[ "$app_version" == "$version" ]] || die "Gestalt.app in the dmg is $app_version, expected $version"
 [[ "$bundle_id" == com.it-problems.gestalt ]] || die "bundle id is $bundle_id, expected com.it-problems.gestalt"
 lipo -archs "$exe" | grep -qw arm64 || die "$exe isn't arm64 ($(lipo -archs "$exe"))"
+# The cask links this as the `gestalt` command (binary stanza).
+[[ -x "$app/Contents/Resources/cli/gestalt-cli" ]] \
+  || die "Gestalt.app in the dmg has no executable Contents/Resources/cli/gestalt-cli (the cask's binary)"
 xcrun stapler validate -q "$app" || die "Gestalt.app in the dmg isn't stapled"
 spctl --assess --type execute "$app" || die "Gatekeeper rejects Gestalt.app"
 hdiutil detach -quiet "$mnt"

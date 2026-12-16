@@ -159,7 +159,8 @@ scripts/publish-release.sh               # push the tag, create the release, upd
 the tag `v<version>` in its history, with nothing built into the app changed
 since (only `scripts/`, `Casks/`, `README.md` and `.github/` may change); that
 the dmg has the right name, matches its `.sha256`, and is notarized and
-stapled; and that it holds an arm64 `Gestalt.app` at that version. Then it
+stapled; and that it holds an arm64 `Gestalt.app` at that version, with the
+`gestalt` command the cask links. Then it
 pushes the tag, creates the release marked latest (the cask's livecheck
 follows the latest release) and downloads the asset again to verify its
 SHA-256. Only after that does it set `version` and `sha256` in the cask,
@@ -225,7 +226,10 @@ brings its window forward. **File › Open…** (⌘O) picks a folder the same w
 it opens in the window in front if that has none yet, else in a window of its
 own. **Workspace › New Window** (⇧⌘N) opens an empty one.
 
-The `gestalt` command ships inside the app. Put it on your PATH once from
+The `gestalt` command ships inside the app. Installing with Homebrew
+(`brew install --cask cjcooper/gestalt/gestalt`) puts it on your PATH, as a
+link in Homebrew's `bin` folder, and `brew uninstall` removes it again.
+Otherwise put it on your PATH once from
 **Settings… › Command line › Install gestalt Command**, which links it at
 `/usr/local/bin/gestalt` (asking for an administrator password if that folder
 isn't yours), or by hand:
@@ -235,9 +239,6 @@ ln -s /Applications/Gestalt.app/Contents/Resources/cli/gestalt-cli /usr/local/bi
 ```
 
 If the app moves, **Update** there points the link at its new place.
-
-(The Homebrew cask in `Casks/gestalt.rb` could do this with
-`binary "#{appdir}/Gestalt.app/Contents/Resources/cli/gestalt-cli", target: "gestalt"`.)
 
 Launched without a folder, the first window opens the first of:
 
