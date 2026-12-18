@@ -53,6 +53,15 @@ fn as_str(v: &Value) -> Option<String> {
     }
 }
 
+/// A backend setting as text: strings, and booleans as `true` / `false`
+/// (e.g. `use_lockfile`).
+fn setting(v: &Value) -> Option<String> {
+    match v {
+        Value::Bool(b) => Some(b.to_string()),
+        v => as_str(v),
+    }
+}
+
 fn state_id(backend: &str, get: impl Fn(&str) -> Option<String>) -> Option<StateId> {
     let (bucket, key) = match backend {
         "s3" => (get("bucket")?, get("key")?),
@@ -145,7 +154,7 @@ pub fn backend(dir: &Path) -> Option<(String, BTreeMap<String, String>)> {
                 let settings = b
                     .body()
                     .attributes()
-                    .filter_map(|a| Some((a.key().to_string(), as_str(&a.expr().evaluate(&ctx).ok()?)?)))
+                    .filter_map(|a| Some((a.key().to_string(), setting(&a.expr().evaluate(&ctx).ok()?)?)))
                     .collect();
                 found = Some((kind.as_str().to_string(), settings));
             }
@@ -282,18 +291,20 @@ variable "s3_key" {}
     }
 
     #[test]
-    fn reads_the_backend_settings_that_evaluate_to_strings() {
+    fn reads_the_backend_settings_that_evaluate_to_strings_or_booleans() {
         let base = std::env::temp_dir().join(format!("gestalt-order-backend-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         module(&base, "lb", "lb/terraform.tfstate", "terraform {\n  required_version = \">= 1.8\"\n}\n");
         let d = base.join("lb");
-        std::fs::write(d.join("extra.tf"), "terraform {\n  backend \"s3\" {\n    bucket = local.state_bucket\n    key = var.s3_key\n    dynamodb_table = \"locks\"\n    encrypt = true\n    profile = var.nope\n  }\n}\n").unwrap();
+        std::fs::write(d.join("extra.tf"), "terraform {\n  backend \"s3\" {\n    bucket = local.state_bucket\n    key = var.s3_key\n    dynamodb_table = \"locks\"\n    encrypt = true\n    max_retries = 5\n    profile = var.nope\n  }\n}\n").unwrap();
         let (kind, settings) = backend(&d).unwrap();
         assert_eq!(kind, "s3");
-        // The last backend block wins; non-strings and what can't be evaluated are left out.
+        // The last backend block wins; booleans become text; other values and
+        // what can't be evaluated are left out.
         let expected: BTreeMap<String, String> = [
             ("bucket", "eg-prd-us-east-1-state"),
             ("dynamodb_table", "locks"),
+            ("encrypt", "true"),
             ("key", "lb/terraform.tfstate"),
         ]
         .into_iter()

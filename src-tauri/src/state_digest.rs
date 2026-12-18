@@ -29,15 +29,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::process::Command;
 
-/// Where a module's state and its digest live.
+/// Where a module's state, its digest and its locks live.
 #[derive(Debug, Clone, PartialEq)]
-struct Backend {
-    bucket: String,
+pub(crate) struct Backend {
+    pub bucket: String,
     /// The state object's key, workspace prefix included.
-    key: String,
-    table: Option<String>,
-    region: Option<String>,
-    profile: Option<String>,
+    pub key: String,
+    pub table: Option<String>,
+    /// `use_lockfile`: tofu also locks with an S3 object, `<key>.tflock`.
+    pub lockfile: bool,
+    pub region: Option<String>,
+    pub profile: Option<String>,
 }
 
 /// Backend settings saved by the last `tofu init`, in `.terraform/terraform.tfstate`.
@@ -51,7 +53,11 @@ fn initialised(dir: &Path) -> Option<(String, BTreeMap<String, String>)> {
         .and_then(|c| c.as_object())
         .into_iter()
         .flatten()
-        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .filter_map(|(k, v)| match v {
+            serde_json::Value::String(s) => Some((k.clone(), s.clone())),
+            serde_json::Value::Bool(b) => Some((k.clone(), b.to_string())),
+            _ => None,
+        })
         .collect();
     Some((kind, settings))
 }
@@ -67,9 +73,12 @@ fn workspace(dir: &Path, env: &EnvMap) -> String {
         .unwrap_or_else(|| "default".into())
 }
 
+/// Why only an s3 backend will do, said when the module uses another.
+pub(crate) const DIGEST: &str = "Only the s3 backend keeps a state digest.";
+
 /// The module's S3 backend: its configuration, filled in with what the last
 /// init saved (the configuration wins: it's what the next init uses).
-fn resolve(dir: &Path, env: &EnvMap) -> Result<Backend, String> {
+fn resolve(dir: &Path, env: &EnvMap, only_s3: &str) -> Result<Backend, String> {
     let (kind, mut settings) = match (order::backend(dir), initialised(dir)) {
         (Some((kind, own)), Some((saved_kind, saved))) if kind == saved_kind => {
             let mut all = saved;
@@ -80,7 +89,7 @@ fn resolve(dir: &Path, env: &EnvMap) -> Result<Backend, String> {
         (None, None) => return Err(format!("No backend found in {}.", dir.display())),
     };
     if kind != "s3" {
-        return Err(format!("{} uses the \"{kind}\" backend. Only the s3 backend keeps a state digest.", dir.display()));
+        return Err(format!("{} uses the \"{kind}\" backend. {}", dir.display(), only_s3));
     }
     let mut take = |k: &str| settings.remove(k).filter(|v| !v.is_empty());
     let missing = |k: &str| format!("The s3 backend in {} has no {k} that Gestalt can work out.", dir.display());
@@ -90,11 +99,12 @@ fn resolve(dir: &Path, env: &EnvMap) -> Result<Backend, String> {
     if ws != "default" {
         key = format!("{}/{ws}/{key}", take("workspace_key_prefix").unwrap_or_else(|| "env:".into()));
     }
-    Ok(Backend { bucket, key, table: take("dynamodb_table"), region: take("region"), profile: take("profile") })
+    let lockfile = take("use_lockfile").is_some_and(|v| v == "true");
+    Ok(Backend { bucket, key, table: take("dynamodb_table"), lockfile, region: take("region"), profile: take("profile") })
 }
 
 /// The `aws` CLI, run with the folder's environment.
-struct Aws {
+pub(crate) struct Aws {
     bin: PathBuf,
     env: EnvMap,
     /// `--region` / `--profile` from the backend.
@@ -103,7 +113,7 @@ struct Aws {
 
 impl Aws {
     /// Run `aws` with `args`: its stdout, or its error message.
-    async fn call(&self, args: &[&str]) -> Result<String, String> {
+    pub async fn call(&self, args: &[&str]) -> Result<String, String> {
         let out = Command::new(&self.bin)
             .args(args)
             .args(&self.common)
@@ -124,7 +134,7 @@ impl Aws {
 }
 
 /// The digest item's key, as DynamoDB JSON.
-fn item_key(lock_id: &str) -> String {
+pub(crate) fn item_key(lock_id: &str) -> String {
     serde_json::json!({ "LockID": { "S": lock_id } }).to_string()
 }
 
@@ -186,10 +196,10 @@ impl DigestCheck {
 }
 
 /// The `aws` CLI and backend for `dir`.
-async fn setup<R: Runtime>(app: &AppHandle<R>, dir: &str) -> Result<(Aws, Backend), String> {
+pub(crate) async fn setup<R: Runtime>(app: &AppHandle<R>, dir: &str, only_s3: &str) -> Result<(Aws, Backend), String> {
     let dir = tofu::require_dir(dir)?;
     let env = tofu::effective_env(app, &dir).await?.vars;
-    let backend = resolve(&dir, &env)?;
+    let backend = resolve(&dir, &env, only_s3)?;
     let bin = tofu::find_bin(&env, "aws", "GESTALT_AWS_BIN")?;
     let mut common = Vec::new();
     if let Some(r) = &backend.region {
@@ -202,7 +212,7 @@ async fn setup<R: Runtime>(app: &AppHandle<R>, dir: &str) -> Result<(Aws, Backen
 }
 
 /// Scratch files for downloaded state, in the app cache.
-fn scratch_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn scratch_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("state-digest");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -221,7 +231,7 @@ async fn check<R: Runtime>(app: &AppHandle<R>, aws: &Aws, b: &Backend) -> Result
     Ok(found)
 }
 
-fn refuse_if_busy(runs: &Runs, dir: &str) -> Result<(), String> {
+pub(crate) fn refuse_if_busy(runs: &Runs, dir: &str) -> Result<(), String> {
     if runs.active_dirs().iter().any(|d| d == Path::new(dir)) {
         return Err(format!("A tofu command is running in {dir}. Wait for it to finish, or cancel it."));
     }
@@ -231,7 +241,7 @@ fn refuse_if_busy(runs: &Runs, dir: &str) -> Result<(), String> {
 /// Compare the state of the module in `dir` with its stored digest.
 #[tauri::command]
 pub async fn state_digest_check<R: Runtime>(app: AppHandle<R>, dir: String) -> Result<DigestCheck, String> {
-    let (aws, backend) = setup(&app, &dir).await?;
+    let (aws, backend) = setup(&app, &dir, DIGEST).await?;
     check(&app, &aws, &backend).await
 }
 
@@ -247,7 +257,7 @@ pub async fn state_digest_fix<R: Runtime>(
     actual: Option<String>,
 ) -> Result<String, String> {
     refuse_if_busy(&runs, &dir)?;
-    let (aws, backend) = setup(&app, &dir).await?;
+    let (aws, backend) = setup(&app, &dir, DIGEST).await?;
     let now = check(&app, &aws, &backend).await?;
     if now.stored != stored || now.actual != actual {
         return Err("The state or its digest changed since the check. Check again.".into());
@@ -586,12 +596,12 @@ esac"#
             std::fs::write(dir.join(".terraform").join("terraform.tfstate"), saved).unwrap();
         }
         let env: EnvMap = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
-        resolve(dir, &env)
+        resolve(dir, &env, DIGEST)
     }
 
     fn s3(bucket: &str, key: &str, table: Option<&str>, region: Option<&str>, profile: Option<&str>) -> Backend {
         let s = |v: Option<&str>| v.map(String::from);
-        Backend { bucket: bucket.into(), key: key.into(), table: s(table), region: s(region), profile: s(profile) }
+        Backend { bucket: bucket.into(), key: key.into(), table: s(table), lockfile: false, region: s(region), profile: s(profile) }
     }
 
     #[test]
@@ -606,6 +616,9 @@ esac"#
         assert_eq!(backend_in(&dir, partial, Some(saved), &[]), Ok(s3("new", "k", Some("t"), None, None)));
         // Only init's.
         assert_eq!(backend_in(&dir, "", Some(saved), &[]), Ok(s3("old", "k", Some("t"), None, None)));
+        // Booleans count, as text.
+        let locking = r#"{"backend":{"type":"s3","config":{"bucket":"b","key":"k","use_lockfile":true}}}"#;
+        assert!(backend_in(&dir, "", Some(locking), &[]).unwrap().lockfile);
         // A different backend type in the configuration wins outright.
         let gcs = r#"{"backend":{"type":"gcs","config":{"bucket":"g"}}}"#;
         assert_eq!(backend_in(&dir, BACKEND, Some(gcs), &[]).unwrap().bucket, "states");
@@ -622,9 +635,9 @@ esac"#
         let env = [("TF_WORKSPACE", "blue")];
         assert_eq!(backend_in(&dir, BACKEND, None, &env).unwrap().key, "env:/blue/app/terraform.tfstate");
         std::fs::write(dir.join(".terraform").join("environment"), "green\n").unwrap();
-        assert_eq!(resolve(&dir, &EnvMap::new()).unwrap().key, "env:/green/app/terraform.tfstate");
+        assert_eq!(resolve(&dir, &EnvMap::new(), DIGEST).unwrap().key, "env:/green/app/terraform.tfstate");
         std::fs::write(dir.join(".terraform").join("environment"), "default").unwrap();
-        assert_eq!(resolve(&dir, &EnvMap::new()).unwrap().key, "app/terraform.tfstate");
+        assert_eq!(resolve(&dir, &EnvMap::new(), DIGEST).unwrap().key, "app/terraform.tfstate");
 
         let custom = BACKEND.replace("region ", "workspace_key_prefix = \"ws\"\n    region ");
         assert_eq!(backend_in(&dir, &custom, None, &env).unwrap().key, "ws/blue/app/terraform.tfstate");
