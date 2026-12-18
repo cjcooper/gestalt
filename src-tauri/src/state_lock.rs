@@ -49,16 +49,20 @@ pub struct HeldLock {
     /// When it was taken (RFC 3339).
     pub created: String,
     pub info: String,
-    /// Exactly what is stored, to remove it only if unchanged.
+    /// The DynamoDB table it is held in; `None` for the S3 lock object.
+    #[serde(skip)]
+    table: Option<String>,
+    /// Exactly what is stored, to remove it only if unchanged: the info in
+    /// the table, the object's ETag in S3.
     #[serde(skip)]
     guard: String,
 }
 
 impl HeldLock {
-    fn new(place: String, raw: &str, guard: String) -> HeldLock {
+    fn new(place: String, table: Option<String>, raw: &str, guard: String) -> HeldLock {
         // Unreadable info still shows where the lock is; it has no ID to match.
         let i: LockInfo = serde_json::from_str(raw).unwrap_or_default();
-        HeldLock { place, id: i.id, operation: i.operation, who: i.who, version: i.version, created: i.created, info: i.info, guard }
+        HeldLock { place, id: i.id, operation: i.operation, who: i.who, version: i.version, created: i.created, info: i.info, table, guard }
     }
 }
 
@@ -91,7 +95,7 @@ async fn table_lock(aws: &Aws, b: &Backend, table: &str) -> Result<Option<HeldLo
     let json: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("Unexpected answer from aws: {e}"))?;
     let Some(item) = json.get("Item") else { return Ok(None) };
     let raw = item.pointer("/Info/S").and_then(|i| i.as_str()).unwrap_or_default();
-    Ok(Some(HeldLock::new(format!("dynamodb://{table}/{lock_id}"), raw, raw.to_string())))
+    Ok(Some(HeldLock::new(format!("dynamodb://{table}/{lock_id}"), Some(table.into()), raw, raw.to_string())))
 }
 
 /// The S3 lock object: its content and ETag, if there is one.
@@ -110,7 +114,7 @@ async fn object_lock<R: Runtime>(app: &AppHandle<R>, aws: &Aws, b: &Backend) -> 
     let bytes = bytes.map_err(|e| format!("Couldn't read the downloaded lock: {e}"))?;
     let json: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("Unexpected answer from aws: {e}"))?;
     let etag = json.get("ETag").and_then(|e| e.as_str()).unwrap_or_default().to_string();
-    Ok(Some(HeldLock::new(format!("s3://{}/{key}", b.bucket), &String::from_utf8_lossy(&bytes), etag)))
+    Ok(Some(HeldLock::new(format!("s3://{}/{key}", b.bucket), None, &String::from_utf8_lossy(&bytes), etag)))
 }
 
 async fn check<R: Runtime>(app: &AppHandle<R>, aws: &Aws, b: &Backend) -> Result<LockCheck, String> {
@@ -153,17 +157,17 @@ pub async fn state_lock_remove<R: Runtime>(app: AppHandle<R>, runs: State<'_, Ru
             let done = if removed.is_empty() { String::new() } else { format!(" (removed it from {} already)", removed.join(", ")) };
             format!("Couldn't remove the lock from {}{done}: {e}", lock.place)
         };
-        if lock.place.starts_with("s3://") {
-            let key = lock_object(&backend);
-            let args = ["s3api", "delete-object", "--bucket", &backend.bucket, "--key", &key, "--if-match", &lock.guard];
-            aws.call(&args).await.map_err(failed)?;
-        } else if let Some(table) = &backend.table {
+        if let Some(table) = &lock.table {
             let key = state_digest::item_key(&format!("{}/{}", backend.bucket, backend.key));
             let info = serde_json::json!({ ":info": { "S": lock.guard } }).to_string();
             let args = [
                 "dynamodb", "delete-item", "--table-name", table, "--key", &key,
                 "--condition-expression", "Info = :info", "--expression-attribute-values", &info,
             ];
+            aws.call(&args).await.map_err(failed)?;
+        } else {
+            let key = lock_object(&backend);
+            let args = ["s3api", "delete-object", "--bucket", &backend.bucket, "--key", &key, "--if-match", &lock.guard];
             aws.call(&args).await.map_err(failed)?;
         }
         removed.push(lock.place.clone());
@@ -202,7 +206,8 @@ case "$1 $2" in
 "s3api get-object")
   if [ -f "{b}/fail-get" ]; then echo "An error occurred (AccessDenied) when calling the GetObject operation" >&2; exit 254; fi
   if [ ! -f "{b}/tflock" ]; then echo "An error occurred (NoSuchKey) when calling the GetObject operation" >&2; exit 254; fi
-  cp "{b}/tflock" "$7"
+  [ -f "{b}/no-download" ] || cp "{b}/tflock" "$7"
+  if [ -f "{b}/s3-answer" ]; then cat "{b}/s3-answer"; exit 0; fi
   printf '{{"ETag": "%s"}}' "$(cat "{b}/etag" 2>/dev/null)";;
 "dynamodb get-item")
   if [ -f "{b}/fail-ddb" ]; then echo "An error occurred (ResourceNotFoundException)" >&2; exit 254; fi
@@ -248,6 +253,7 @@ esac"#
             version: "1.13.11".into(),
             created: "2026-12-16T13:58:05.247386Z".into(),
             info: String::new(),
+            table: place.starts_with("dynamodb://").then(|| "locks".into()),
             guard: guard.into(),
         }
     }
@@ -413,8 +419,18 @@ esac"#
             "Couldn't read s3://states/rds/terraform.tfstate.tflock: An error occurred (AccessDenied) when calling the GetObject operation"
         );
         std::fs::remove_file(fx.base.join("fail-get")).unwrap();
+        fx.put("tflock", &info("e550"));
+        fx.put("no-download", "");
+        assert!(fx.check().unwrap_err().starts_with("Couldn't read the downloaded lock: "));
+        std::fs::remove_file(fx.base.join("no-download")).unwrap();
+        fx.put("s3-answer", "not json");
+        assert!(fx.check().unwrap_err().starts_with("Unexpected answer from aws: "));
+        std::fs::remove_file(fx.base.join("s3-answer")).unwrap();
+        std::fs::remove_file(fx.base.join("tflock")).unwrap();
         fx.put("fail-ddb", "");
         assert_eq!(fx.check().unwrap_err(), "Couldn't read the lock from locks: An error occurred (ResourceNotFoundException)");
+        // Removing checks again first.
+        assert_eq!(fx.remove("e550").unwrap_err(), "Couldn't read the lock from locks: An error occurred (ResourceNotFoundException)");
         std::fs::remove_file(fx.base.join("fail-ddb")).unwrap();
         fx.put("ddb-answer", "not json");
         assert!(fx.check().unwrap_err().starts_with("Unexpected answer from aws: "));
@@ -422,6 +438,15 @@ esac"#
             fx.put("ddb-answer", empty);
             assert_eq!(fx.check().unwrap().locks, []);
         }
+    }
+
+    #[test]
+    fn needs_a_scratch_folder() {
+        let fx = Fx::new("scratch", BACKEND);
+        let cache = fx.app.path().app_cache_dir().unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("state-digest"), "").unwrap();
+        assert!(fx.check().is_err());
     }
 
     #[test]

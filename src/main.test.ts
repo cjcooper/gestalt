@@ -822,6 +822,7 @@ describe("context menus", () => {
       "Plan",
       "Apply…",
       "Fix State Digest…",
+      "Unlock State…",
       "--Separator",
       "Plan All Below…",
       "--Separator",
@@ -1950,6 +1951,174 @@ describe("fixing the state digest", () => {
   });
 });
 
+describe("unlocking the state", () => {
+  const PROD = "/repo/envs/prod";
+  const IN_DDB = "dynamodb://locks/states/prod/terraform.tfstate";
+  const IN_S3 = "s3://states/prod/terraform.tfstate.tflock";
+  const lock = (extra: Record<string, unknown> = {}) => ({
+    place: IN_DDB,
+    id: "e550",
+    operation: "OperationTypePlan",
+    who: "me@host",
+    version: "1.13.11",
+    created: "2026-12-16T13:58:05.247386Z",
+    info: "",
+    ...extra,
+  });
+  const check = (locks: unknown[], extra: Record<string, unknown> = {}) => ({
+    bucket: "states",
+    key: "prod/terraform.tfstate",
+    table: "locks",
+    lockfile: false,
+    locks,
+    ...extra,
+  });
+  const TITLE = { title: "Unlock state" };
+  const NOW = Date.parse("2026-12-18T14:00:00Z");
+
+  async function unlockFromTree(handlersExtra: Record<string, Handler> = {}) {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    await bootRepo({ handlers: handlersExtra });
+    row("envs").click();
+    await flush();
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Unlock State…");
+    await flush();
+  }
+
+  async function again(result: unknown) {
+    handlers.state_lock_check = () => result;
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Unlock State…");
+    await flush();
+  }
+
+  it("reports a failed check, no locking, and an unlocked state", async () => {
+    await unlockFromTree({
+      state_lock_check: () => {
+        throw "No backend found";
+      },
+    });
+    expect(invoked("state_lock_check")).toEqual([{ dir: PROD }]);
+    expect(m.message).toHaveBeenLastCalledWith("No backend found", { ...TITLE, kind: "error" });
+
+    await again(check([], { table: null }));
+    expect(m.message).toHaveBeenLastCalledWith(
+      "The backend of envs/prod has no dynamodb_table or use_lockfile, so it doesn't lock its state.",
+      TITLE,
+    );
+    await again(check([], { table: null, lockfile: true }));
+    expect(m.message).toHaveBeenLastCalledWith("The state of envs/prod isn't locked.\n\nState: s3://states/prod/terraform.tfstate", TITLE);
+    expect(m.ask).not.toHaveBeenCalled();
+  });
+
+  it("shows a plan's lock, asks, removes it, then offers to plan", async () => {
+    m.ask.mockResolvedValue(true);
+    await unlockFromTree({
+      state_lock_check: () => check([lock({ place: IN_S3 }), lock()], { lockfile: true }),
+      state_lock_remove: () => `Removed lock e550 from ${IN_S3} and ${IN_DDB}.`,
+    });
+    expect(m.ask).toHaveBeenNthCalledWith(
+      1,
+      "The state of\nenvs/prod is locked.\n\n" +
+        "ID: e550\nOperation: plan\nWho: me@host\nCreated: 2026-12-16 13:58 UTC (2 days ago)\nVersion: 1.13.11\n" +
+        `Held in: ${IN_S3}\n  ${IN_DDB}\n\n` +
+        "A plan doesn't write the state, so its lock is safe to remove once that run has stopped.\n\n" +
+        "Remove the lock? Make sure the run that took it is no longer going, here or elsewhere.",
+      { ...TITLE, kind: "warning", okLabel: "Unlock", cancelLabel: "Cancel" },
+    );
+    expect(invoked("state_lock_remove")).toEqual([{ dir: PROD, id: "e550" }]);
+    expect(m.ask).toHaveBeenNthCalledWith(2, `Removed lock e550 from ${IN_S3} and ${IN_DDB}.\n\nPlan envs/prod now?`, {
+      ...TITLE,
+      okLabel: "Plan",
+      cancelLabel: "Not Now",
+    });
+    expect(invoked("run_plan")).toEqual([{ dir: PROD }]);
+  });
+
+  it("warns about an apply's lock, shows other locks, and reports a failed removal", async () => {
+    m.ask.mockResolvedValueOnce(false);
+    await unlockFromTree({
+      state_lock_check: () =>
+        check([lock({ operation: "OperationTypeApply", who: "", version: "", info: "ci", created: "2026-12-18T11:30:00Z" }), lock({ id: "f00d", place: IN_S3 })]),
+      state_lock_remove: () => {
+        throw "The lock changed since the check. Check again.";
+      },
+    });
+    const [text] = m.ask.mock.lastCall!;
+    expect(text).toContain(
+      "ID: e550\nOperation: apply\nWho: (unknown)\nCreated: 2026-12-18 11:30 UTC (2 h ago)\nInfo: ci\n" +
+        `Held in: ${IN_DDB}\nAnother lock is held in: ${IN_S3}\n\n` +
+        "If that run died partway, the state may be incomplete: plan after unlocking to see where it stands.",
+    );
+    expect(invoked("state_lock_remove")).toEqual([]);
+
+    m.ask.mockResolvedValueOnce(true);
+    await again(check([lock()]));
+    expect(m.message).toHaveBeenLastCalledWith("The lock changed since the check. Check again.", { ...TITLE, kind: "error" });
+    expect(m.ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("describes when a lock was taken, and plans only when asked", async () => {
+    m.ask.mockResolvedValue(false);
+    const created = async (c: string) => {
+      await again(check([lock({ created: c })]));
+      return /Created: (.*)/.exec(m.ask.mock.lastCall![0])![1];
+    };
+    await unlockFromTree({ state_lock_check: () => check([]) });
+    expect(await created("2026-12-18T13:59:30Z")).toBe("2026-12-18 13:59 UTC (just now)");
+    expect(await created("2026-12-18T13:15:00Z")).toBe("2026-12-18 13:15 UTC (45 min ago)");
+    expect(await created("2026-12-19T00:00:00Z")).toBe("2026-12-19 00:00 UTC (just now)");
+    expect(await created("yesterday")).toBe("yesterday");
+    expect(await created("")).toBe("(unknown)");
+
+    m.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    handlers.state_lock_remove = () => "Removed.";
+    await again(check([lock({ operation: "" })]));
+    expect(m.ask.mock.calls[m.ask.mock.calls.length - 2][0]).toContain("Operation: (unknown)\n");
+    expect(invoked("state_lock_remove")).toEqual([{ dir: PROD, id: "e550" }]);
+    expect(invoked("run_plan")).toEqual([]);
+  });
+
+  it("won't remove a lock whose info can't be read", async () => {
+    await unlockFromTree({ state_lock_check: () => check([lock({ id: "", operation: "", who: "", version: "", created: "" })]) });
+    expect(m.message).toHaveBeenLastCalledWith(
+      "The state of envs/prod is locked, but the lock's info can't be read.\n\n" +
+        `ID: (unreadable)\nOperation: (unknown)\nWho: (unknown)\nCreated: (unknown)\nHeld in: ${IN_DDB}`,
+      { ...TITLE, kind: "error" },
+    );
+    expect(m.ask).not.toHaveBeenCalled();
+  });
+
+  it("is on a run's tab, and waits for its run to finish", async () => {
+    await bootRepo({ handlers: { state_lock_check: () => check([], { table: null }) } });
+    plan(PROD);
+    await flush();
+    rightClick(tabs()[0]);
+    await flush();
+    const item = () => lastMenu().items.find((i) => i.text === "Unlock State…")!;
+    expect(item().enabled).toBe(false);
+    row("envs").click();
+    await flush();
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Unlock State…");
+    await flush();
+    expect(m.message).toHaveBeenCalledWith("Something is running in\nenvs/prod\n\nWait for it to finish, or cancel it.", TITLE);
+    expect(invoked("state_lock_check")).toEqual([]);
+
+    exitEv(1, { success: false, code: 1, started: false });
+    rightClick(tabs()[0]);
+    await flush();
+    expect(item().enabled).toBe(true);
+    menuAction("Unlock State…");
+    await flush();
+    expect(invoked("state_lock_check")).toEqual([{ dir: PROD }]);
+  });
+});
+
 describe("cleaning caches", () => {
   const found = { paths: ["/repo/a/.terraform", "/repo/b/.terraform"], dirs: 2, bytes: 2048, errors: [] };
 
@@ -2345,6 +2514,7 @@ describe("output and tab menus", () => {
       "Copy Folder Path",
       "Show Folder in Files",
       "Fix State Digest…",
+      "Unlock State…",
       "--Separator",
       "Close Tab",
       "Close Other Tabs",

@@ -617,7 +617,7 @@ esac"#
         // Only init's.
         assert_eq!(backend_in(&dir, "", Some(saved), &[]), Ok(s3("old", "k", Some("t"), None, None)));
         // Booleans count, as text.
-        let locking = r#"{"backend":{"type":"s3","config":{"bucket":"b","key":"k","use_lockfile":true}}}"#;
+        let locking = r#"{"backend":{"type":"s3","config":{"bucket":"b","key":"k","use_lockfile":true,"max_retries":5}}}"#;
         assert!(backend_in(&dir, "", Some(locking), &[]).unwrap().lockfile);
         // A different backend type in the configuration wins outright.
         let gcs = r#"{"backend":{"type":"gcs","config":{"bucket":"g"}}}"#;

@@ -32,6 +32,18 @@ value" in the error means this). The write only goes through if the digest
 is still the one it read. Afterwards it offers to plan again. If the state
 was deleted by mistake, restore an earlier version in S3 instead.
 
+If a run fails with "Error acquiring the state lock" because an earlier run
+died or was killed while holding the lock, right-click the module folder (or
+its run's tab) and choose **Unlock State…**. Gestalt reads the lock from the
+S3 backend's `dynamodb_table` (item `<bucket>/<key>`) and, with
+`use_lockfile`, from the `<key>.tflock` object. It shows the lock's ID,
+operation, owner and age. Once you confirm, it removes the lock, as `tofu
+force-unlock` would. It only removes locks that still have that ID and are
+unchanged since it read them. A plan's lock is safe to remove once its run
+has stopped. An apply's run may have stopped partway, so plan afterwards to
+see where the state stands. Removing an S3 lock object needs an `aws` CLI
+that supports `delete-object --if-match`.
+
 Right-click a file or folder and choose **Move "…" to Trash…** to delete it
 (after a confirmation; it goes to the system Trash, so it can be restored).
 A symlink is removed as a link: what it points to stays.

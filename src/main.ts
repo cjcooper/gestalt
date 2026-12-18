@@ -376,6 +376,108 @@ async function fixStateDigest(dir: string) {
   if (again) requestPlan(dir);
 }
 
+/** A lock state_lock_check found on the state. */
+interface HeldLock {
+  /** Where it is held: dynamodb://<table>/<LockID> or s3://<bucket>/<key>.tflock. */
+  place: string;
+  id: string;
+  operation: string;
+  who: string;
+  version: string;
+  /** When it was taken (RFC 3339). */
+  created: string;
+  info: string;
+}
+
+/** What state_lock_check found. */
+interface LockCheck {
+  bucket: string;
+  key: string;
+  table: string | null;
+  lockfile: boolean;
+  locks: HeldLock[];
+}
+
+const LOCK_TITLE = "Unlock state";
+
+/** When a lock was taken, in UTC, and how long ago. */
+function describeCreated(created: string): string {
+  const at = Date.parse(created);
+  if (Number.isNaN(at)) return created || "(unknown)";
+  const mins = Math.max(0, Math.floor((Date.now() - at) / 60000));
+  const ago =
+    mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 48 * 60 ? `${Math.floor(mins / 60)} h ago` : `${Math.floor(mins / 1440)} days ago`;
+  return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC (${ago})`;
+}
+
+/**
+ * Unlock State…: when a run fails with "Error acquiring the state lock"
+ * because an earlier run died holding it, show who holds the lock and,
+ * after asking, remove it as `tofu force-unlock` would. Then offer to plan.
+ */
+async function unlockState(dir: string) {
+  if (folderBusy(dir)) {
+    await message(`Something is running in\n${relName(dir)}\n\nWait for it to finish, or cancel it.`, { title: LOCK_TITLE });
+    return;
+  }
+  let c: LockCheck;
+  try {
+    c = await invoke<LockCheck>("state_lock_check", { dir });
+  } catch (e) {
+    await message(String(e), { title: LOCK_TITLE, kind: "error" });
+    return;
+  }
+  if (!c.table && !c.lockfile) {
+    await message(`The backend of ${relName(dir)} has no dynamodb_table or use_lockfile, so it doesn't lock its state.`, { title: LOCK_TITLE });
+    return;
+  }
+  const state = `s3://${c.bucket}/${c.key}`;
+  if (!c.locks.length) {
+    await message(`The state of ${relName(dir)} isn't locked.\n\nState: ${state}`, { title: LOCK_TITLE });
+    return;
+  }
+  const lock = c.locks[0];
+  const places = c.locks.filter((l) => l.id === lock.id).map((l) => l.place);
+  const others = c.locks.filter((l) => l.id !== lock.id).map((l) => l.place);
+  const op = lock.operation.replace(/^OperationType/, "").toLowerCase() || "(unknown)";
+  const details = [
+    `ID: ${lock.id || "(unreadable)"}`,
+    `Operation: ${op}`,
+    `Who: ${lock.who || "(unknown)"}`,
+    `Created: ${describeCreated(lock.created)}`,
+    ...(lock.version ? [`Version: ${lock.version}`] : []),
+    ...(lock.info ? [`Info: ${lock.info}`] : []),
+    `Held in: ${places.join("\n  ")}`,
+    ...(others.length ? [`Another lock is held in: ${others.join("\n  ")}`] : []),
+  ].join("\n");
+  if (!lock.id) {
+    await message(`The state of ${relName(dir)} is locked, but the lock's info can't be read.\n\n${details}`, {
+      title: LOCK_TITLE,
+      kind: "error",
+    });
+    return;
+  }
+  const advice =
+    op === "plan"
+      ? "A plan doesn't write the state, so its lock is safe to remove once that run has stopped."
+      : "If that run died partway, the state may be incomplete: plan after unlocking to see where it stands.";
+  const ok = await ask(
+    `The state of\n${relName(dir)} is locked.\n\n${details}\n\n${advice}\n\n` +
+      "Remove the lock? Make sure the run that took it is no longer going, here or elsewhere.",
+    { title: LOCK_TITLE, kind: "warning", okLabel: "Unlock", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  let done: string;
+  try {
+    done = await invoke<string>("state_lock_remove", { dir, id: lock.id });
+  } catch (e) {
+    await message(String(e), { title: LOCK_TITLE, kind: "error" });
+    return;
+  }
+  const again = await ask(`${done}\n\nPlan ${relName(dir)} now?`, { title: LOCK_TITLE, okLabel: "Plan", cancelLabel: "Not Now" });
+  if (again) requestPlan(dir);
+}
+
 async function confirmAndApply(plan: Run) {
   if (plan.planState !== "ready" || confirming.has(plan.id)) return;
   const summary = planSummary(plan) ?? "The plan has changes.";
@@ -695,7 +797,10 @@ async function showTabMenu(run: Run) {
       // A module's tab (a clean tab may be for a parent folder).
       ...(run.kind === "clean"
         ? []
-        : [await menuItem("Fix State Digest…", () => void fixStateDigest(run.dir), run.status !== "running")]),
+        : [
+            await menuItem("Fix State Digest…", () => void fixStateDigest(run.dir), run.status !== "running"),
+            await menuItem("Unlock State…", () => void unlockState(run.dir), run.status !== "running"),
+          ]),
       await separator(),
       // A running tab can't be closed; Cancel it first.
       await menuItem("Close Tab", () => closeRun(run), run.status !== "running", "CmdOrCtrl+W"),
@@ -796,6 +901,8 @@ async function showContextMenu(dir: string, isModule: boolean, entry: DirEntry) 
         await item("Apply…", () => requestPlan(dir, true)),
         // When init fails with "state data in S3 does not have the expected content".
         await item("Fix State Digest…", () => void fixStateDigest(dir)),
+        // When a run fails with "Error acquiring the state lock".
+        await item("Unlock State…", () => void unlockState(dir)),
         await PredefinedMenuItem.new({ item: "Separator" }),
       ]
     : [];
