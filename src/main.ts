@@ -737,6 +737,15 @@ async function copyText(text: string) {
   }
 }
 
+/** A system terminal window in folder `dir`. */
+async function openTerminal(dir: string) {
+  try {
+    await invoke("open_terminal", { path: dir });
+  } catch (e) {
+    await message(String(e), { title: "Open in Terminal", kind: "error" });
+  }
+}
+
 const menuItem = (text: string, action: () => void, enabled = true, accelerator?: string) =>
   MenuItem.new({ text, action, enabled, accelerator });
 const separator = () => PredefinedMenuItem.new({ item: "Separator" });
@@ -794,6 +803,7 @@ async function showTabMenu(run: Run) {
       ...(await runActionItems(run)),
       await menuItem("Copy Folder Path", () => void copyText(run.dir)),
       await menuItem("Show Folder in Files", () => void reveal(run.dir)),
+      await menuItem("Open in Terminal", () => void openTerminal(run.dir)),
       // A module's tab (a clean tab may be for a parent folder).
       ...(run.kind === "clean"
         ? []
@@ -926,6 +936,9 @@ async function showContextMenu(dir: string, isModule: boolean, entry: DirEntry) 
       ...(dir === currentRoot ? [] : [await item("Cloud Settings…", () => editCloud(dir))]),
       // Any folder: this folder and everything below it.
       await item("Clean .terraform Caches…", () => void cleanCaches(dir)),
+      await separator(),
+      // A file's folder: a terminal can't open in a file.
+      await item("Open in Terminal", () => void openTerminal(dir)),
       await separator(),
       await item("Copy Path", () => void copyText(entry.path)),
       await item("Copy Relative Path", () => void copyText(rel)),

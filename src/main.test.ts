@@ -829,6 +829,8 @@ describe("context menus", () => {
       "Cloud Settings…",
       "Clean .terraform Caches…",
       "--Separator",
+      "Open in Terminal",
+      "--Separator",
       "Copy Path",
       "Copy Relative Path",
       "--Separator",
@@ -844,6 +846,8 @@ describe("context menus", () => {
       "Cloud Settings…",
       "Clean .terraform Caches…",
       "--Separator",
+      "Open in Terminal",
+      "--Separator",
       "Copy Path",
       "Copy Relative Path",
       "--Separator",
@@ -857,6 +861,8 @@ describe("context menus", () => {
       "Plan All Below…",
       "--Separator",
       "Clean .terraform Caches…",
+      "--Separator",
+      "Open in Terminal",
       "--Separator",
       "Copy Path",
       "Copy Relative Path",
@@ -883,6 +889,8 @@ describe("context menus", () => {
       "Open",
       "--Separator",
       "Clean .terraform Caches…",
+      "--Separator",
+      "Open in Terminal",
       "--Separator",
       "Copy Path",
       "Copy Relative Path",
@@ -2513,6 +2521,7 @@ describe("output and tab menus", () => {
       "--Separator",
       "Copy Folder Path",
       "Show Folder in Files",
+      "Open in Terminal",
       "Fix State Digest…",
       "Unlock State…",
       "--Separator",
@@ -2601,6 +2610,48 @@ describe("output and tab menus", () => {
     await flush();
     expect(m.showFiles).toHaveBeenCalled();
     expect(document.querySelector("#tree .tree-row.selected")).toBeNull();
+  });
+});
+
+describe("open in terminal", () => {
+  it("opens a terminal at a folder, a file's folder, or a tab's folder", async () => {
+    await bootRepo({ handlers: { open_terminal: () => undefined } });
+    row("envs").click();
+    await flush();
+    rightClick(row("envs"));
+    await flush();
+    menuAction("Open in Terminal");
+    await flush();
+    rightClick(row("README.md"));
+    await flush();
+    menuAction("Open in Terminal");
+    await flush();
+    plan("/repo/envs/prod");
+    await flush();
+    rightClick(tabs()[0]);
+    await flush();
+    menuAction("Open in Terminal");
+    await flush();
+    expect(invoked("open_terminal")).toEqual([{ path: "/repo/envs" }, { path: "/repo" }, { path: "/repo/envs/prod" }]);
+    expect(m.message).not.toHaveBeenCalled();
+  });
+
+  it("says why a terminal couldn't open", async () => {
+    await bootRepo({
+      handlers: {
+        open_terminal: () => {
+          throw "Couldn't find a terminal to open in /repo";
+        },
+      },
+    });
+    rightClick(row("/repo"));
+    await flush();
+    menuAction("Open in Terminal");
+    await flush();
+    expect(m.message).toHaveBeenCalledWith("Couldn't find a terminal to open in /repo", {
+      title: "Open in Terminal",
+      kind: "error",
+    });
   });
 });
 
