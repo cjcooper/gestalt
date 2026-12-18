@@ -63,8 +63,9 @@ fn state_id(backend: &str, get: impl Fn(&str) -> Option<String>) -> Option<State
     Some(StateId { backend: backend.to_string(), bucket, key })
 }
 
-/// Analyze the module in `dir` (reads `*.tf`, `*.tofu`, auto-loaded tfvars).
-pub fn analyze(dir: &Path) -> ModuleRefs {
+/// A module's `.tf`/`.tofu` bodies, and a context in which its variables
+/// (defaults, then terraform.tfvars, then *.auto.tfvars) and locals evaluate.
+fn load(dir: &Path) -> (Vec<(String, Body)>, Context<'static>) {
     let tf = read_bodies(dir, &[".tf", ".tofu"], |_| true);
 
     // ---- Variables: defaults, then terraform.tfvars, then *.auto.tfvars (lexical) ----
@@ -125,9 +126,38 @@ pub fn analyze(dir: &Path) -> ModuleRefs {
     let mut ctx = Context::new();
     ctx.declare_var("var", Value::Object(vars));
     ctx.declare_var("local", Value::Object(locals));
-    let eval_str = |body: &hcl::Body, key: &str| {
-        body.attributes().find(|a| a.key() == key).and_then(|a| a.expr().evaluate(&ctx).ok()).as_ref().and_then(as_str)
-    };
+    (tf, ctx)
+}
+
+/// The string value of `body`'s attribute `key`, if it evaluates to one.
+fn eval_str(ctx: &Context, body: &Body, key: &str) -> Option<String> {
+    body.attributes().find(|a| a.key() == key).and_then(|a| a.expr().evaluate(ctx).ok()).as_ref().and_then(as_str)
+}
+
+/// The module's `backend` block: its type, and each of its settings that
+/// evaluates to a string (e.g. `bucket`, `key`, `region`, `dynamodb_table`).
+pub fn backend(dir: &Path) -> Option<(String, BTreeMap<String, String>)> {
+    let (tf, ctx) = load(dir);
+    let mut found = None;
+    for b in tf.iter().flat_map(|(_, body)| body.blocks()).filter(|b| b.identifier() == "terraform") {
+        for b in b.body().blocks().filter(|b| b.identifier() == "backend") {
+            if let Some(kind) = b.labels().first() {
+                let settings = b
+                    .body()
+                    .attributes()
+                    .filter_map(|a| Some((a.key().to_string(), as_str(&a.expr().evaluate(&ctx).ok()?)?)))
+                    .collect();
+                found = Some((kind.as_str().to_string(), settings));
+            }
+        }
+    }
+    found
+}
+
+/// Analyze the module in `dir` (reads `*.tf`, `*.tofu`, auto-loaded tfvars).
+pub fn analyze(dir: &Path) -> ModuleRefs {
+    let (tf, ctx) = load(dir);
+    let eval_str = |body: &hcl::Body, key: &str| eval_str(&ctx, body, key);
 
     // ---- Own backend and remote-state reads ----
     let mut refs = ModuleRefs::default();
@@ -249,6 +279,35 @@ variable "s3_key" {}
 }}
 "#
         )
+    }
+
+    #[test]
+    fn reads_the_backend_settings_that_evaluate_to_strings() {
+        let base = std::env::temp_dir().join(format!("gestalt-order-backend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        module(&base, "lb", "lb/terraform.tfstate", "terraform {\n  required_version = \">= 1.8\"\n}\n");
+        let d = base.join("lb");
+        std::fs::write(d.join("extra.tf"), "terraform {\n  backend \"s3\" {\n    bucket = local.state_bucket\n    key = var.s3_key\n    dynamodb_table = \"locks\"\n    encrypt = true\n    profile = var.nope\n  }\n}\n").unwrap();
+        let (kind, settings) = backend(&d).unwrap();
+        assert_eq!(kind, "s3");
+        // The last backend block wins; non-strings and what can't be evaluated are left out.
+        let expected: BTreeMap<String, String> = [
+            ("bucket", "eg-prd-us-east-1-state"),
+            ("dynamodb_table", "locks"),
+            ("key", "lb/terraform.tfstate"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        assert_eq!(settings, expected);
+
+        std::fs::write(d.join("extra.tf"), "terraform {\n  backend {}\n}\n").unwrap();
+        assert_eq!(backend(&d).unwrap().0, "s3");
+        let none = base.join("none");
+        std::fs::create_dir_all(&none).unwrap();
+        std::fs::write(none.join("main.tf"), "terraform {}\n").unwrap();
+        assert_eq!(backend(&none), None);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

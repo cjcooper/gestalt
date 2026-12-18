@@ -16,6 +16,7 @@ mod plan_all;
 mod range_diff;
 mod search;
 mod shell_env;
+mod state_digest;
 mod system_colors;
 mod tofu;
 mod watch;

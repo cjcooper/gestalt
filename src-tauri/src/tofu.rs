@@ -118,6 +118,13 @@ pub struct Runs {
 }
 
 impl Runs {
+    /// Pretend tofu is running in `dir`, for other modules' tests.
+    #[cfg(test)]
+    pub(crate) fn mark_busy(&self, dir: &Path) {
+        let run = ActiveRun { dir: dir.to_path_buf(), window: "main".into(), pid: None, interrupted: false, kill: None };
+        self.active.lock().unwrap().insert(u64::MAX, run);
+    }
+
     /// Folders tofu is running in right now.
     pub fn active_dirs(&self) -> Vec<PathBuf> {
         self.active.lock().unwrap().values().map(|r| r.dir.clone()).collect()
@@ -156,7 +163,7 @@ pub fn quit_prompt(dirs: &[PathBuf]) -> Option<String> {
 }
 
 /// Look up a variable in the resolved env, falling back to our own process env.
-fn env_var(env: &EnvMap, key: &str) -> Option<OsString> {
+pub(crate) fn env_var(env: &EnvMap, key: &str) -> Option<OsString> {
     env.get(OsStr::new(key)).cloned().or_else(|| std::env::var_os(key))
 }
 
@@ -170,10 +177,16 @@ const FALLBACK_DIRS: &[&str] = &[];
 /// Find the `tofu` binary on the resolved PATH, then common install locations.
 /// `GESTALT_TOFU_BIN` overrides.
 fn tofu_bin(env: &EnvMap) -> Result<PathBuf, String> {
-    if let Some(p) = env_var(env, "GESTALT_TOFU_BIN") {
+    find_bin(env, "tofu", "GESTALT_TOFU_BIN")
+}
+
+/// Find the program `name` on the resolved PATH, then common install
+/// locations. The variable `override_var` names it outright.
+pub(crate) fn find_bin(env: &EnvMap, name: &str, override_var: &str) -> Result<PathBuf, String> {
+    if let Some(p) = env_var(env, override_var) {
         return Ok(PathBuf::from(p));
     }
-    let exe = format!("tofu{}", std::env::consts::EXE_SUFFIX);
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let from_path = env_var(env, "PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -182,7 +195,7 @@ fn tofu_bin(env: &EnvMap) -> Result<PathBuf, String> {
         .chain(FALLBACK_DIRS.iter().map(PathBuf::from))
         .map(|d| d.join(&exe))
         .find(|p| p.is_file())
-        .ok_or_else(|| "Could not find `tofu` on PATH. Set GESTALT_TOFU_BIN to its location.".into())
+        .ok_or_else(|| format!("Could not find `{name}` on PATH. Set {override_var} to its location."))
 }
 
 /// Saved plan files live in the app cache, never in the user's repo: they can
@@ -203,9 +216,9 @@ pub fn clear_stale_plans<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// A run's complete environment plus notes on where it came from.
-struct ResolvedEnv {
-    vars: EnvMap,
-    notes: Vec<String>,
+pub(crate) struct ResolvedEnv {
+    pub vars: EnvMap,
+    pub notes: Vec<String>,
 }
 
 /// Former per-folder env file. No longer read: refuse to run rather than
@@ -219,7 +232,7 @@ fn legacy_env_file(dir: &Path) -> Option<PathBuf> {
 /// The environment tofu runs with in `dir`, lowest to highest precedence:
 /// app process env, login-shell env, then the folder's cloud settings (see
 /// [`cloud`]). Notes say which settings applied.
-async fn effective_env<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<ResolvedEnv, String> {
+pub(crate) async fn effective_env<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<ResolvedEnv, String> {
     let shell = app.state::<ShellEnv>().get().await;
     let mut env: EnvMap = std::env::vars_os().collect();
     env.extend(shell.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -449,7 +462,7 @@ async fn execute<R: Runtime>(sink: Sink<R>, dir: PathBuf, kind: RunKind, main: S
     sink.exit(ExitEvent { run_id, code, success: success && ok, cancelled, has_changes, error, started: main_ran });
 }
 
-fn require_dir(dir: &str) -> Result<PathBuf, String> {
+pub(crate) fn require_dir(dir: &str) -> Result<PathBuf, String> {
     let dir = PathBuf::from(dir);
     if dir.is_dir() { Ok(dir) } else { Err(format!("{} is not a directory", dir.display())) }
 }
