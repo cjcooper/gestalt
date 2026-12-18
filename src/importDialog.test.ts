@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { deferred, flush } from "./testing/dom";
+import { comboOptions, comboPick, deferred, flush } from "./testing/dom";
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
@@ -41,7 +41,7 @@ function control<T extends HTMLElement = HTMLInputElement>(label: string): T {
 }
 const hintFor = (label: string) => control(label).closest(".field")!.querySelector(".hint");
 
-function type(input: HTMLInputElement | HTMLSelectElement, value: string) {
+function type(input: HTMLInputElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event("input"));
 }
@@ -87,14 +87,16 @@ describe("openImportDialog", () => {
     await open();
     const address = control("Address");
     expect(document.activeElement).toBe(address);
-    const list = document.getElementById(address.getAttribute("list")!)!;
-    expect([...list.querySelectorAll("option")].map((o) => o.value)).toEqual([
-      "aws_s3_bucket.logs",
-      "aws_instance.web",
-      "aws_route53_record.r",
+    expect(comboOptions(address).map(([v]) => v)).toEqual(["aws_s3_bucket.logs", "aws_instance.web", "aws_route53_record.r"]);
+    expect(comboOptions(control("-var-file")).map(([v]) => v)).toEqual(["prod.tfvars", "dev.tfvars"]);
+    expect(comboOptions(control("-lock"))).toEqual([
+      ["", "default (lock state)"],
+      ["true", "true"],
+      ["false", "false — don't lock state"],
     ]);
-    const varFiles = document.getElementById(control("-var-file").getAttribute("list")!)!;
-    expect([...varFiles.querySelectorAll("option")].map((o) => o.value)).toEqual(["prod.tfvars", "dev.tfvars"]);
+    // Picking a suggestion counts as typing it.
+    comboPick(address, "aws_instance.web");
+    expect(hintFor("Address")!.textContent).toBe("Uses count: add an index, e.g. [0].");
 
     // Address and ID are required; options aren't.
     expect(address.closest(".field")!.querySelector(".req")!.textContent).toBe(" *");
@@ -230,7 +232,7 @@ describe("openImportDialog", () => {
     type(control("ID"), "i-123");
     type(control("-var-file"), " prod.tfvars ");
     type(control("-config"), "../shared");
-    type(control<HTMLSelectElement>("-lock"), "false");
+    comboPick(control("-lock"), "false");
     type(control("-lock-timeout"), "30s");
     type(control("-parallelism"), "4");
     dialog().querySelector<HTMLInputElement>("input[type=checkbox]")!.checked = true;
@@ -252,7 +254,7 @@ describe("openImportDialog", () => {
     const { p } = await open();
     type(control("Address"), "a.b");
     type(control("ID"), "x");
-    type(control<HTMLSelectElement>("-lock"), "true");
+    comboPick(control("-lock"), "true");
     // A number input can't hold text, so simulate a bad value directly.
     Object.defineProperty(control("-parallelism"), "value", { value: "abc" });
     submitForm();

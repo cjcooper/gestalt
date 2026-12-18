@@ -42,3 +42,25 @@ export function invokeRouter(handlers: Record<string, Handler>) {
     return h(args);
   };
 }
+
+const comboList = (input: HTMLInputElement) => document.getElementById(input.getAttribute("aria-controls")!)!;
+const comboOpen = (input: HTMLInputElement) => input.getAttribute("aria-expanded") === "true";
+
+/** A combobox's entries as [value, text], everything it offers before typing. */
+export function comboOptions(input: HTMLInputElement): [string, string][] {
+  const was = comboOpen(input);
+  if (!was) input.click();
+  const items = [...comboList(input).querySelectorAll<HTMLElement>("li[data-index]")].map(
+    (li) => [li.dataset.value!, li.textContent!] as [string, string],
+  );
+  if (!was) input.click();
+  return items;
+}
+
+/** Pick `value`'s entry from a combobox's list, as a click would. */
+export function comboPick(input: HTMLInputElement, value: string) {
+  if (!comboOpen(input)) input.click();
+  const li = [...comboList(input).querySelectorAll<HTMLElement>("li[data-index]")].find((l) => l.dataset.value === value)!;
+  li.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  li.click();
+}

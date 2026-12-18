@@ -2,6 +2,7 @@
 // are omitted from the command; filled ones are passed through.
 
 import { invoke } from "@tauri-apps/api/core";
+import { Combobox } from "./combobox";
 
 interface VariableInfo {
   name: string;
@@ -50,12 +51,13 @@ const h = <K extends keyof HTMLElementTagNameMap>(
   return el;
 };
 
-function field(label: string, input: HTMLElement, hint?: string | Node, required = false): HTMLElement {
+function field(label: string, input: HTMLElement | Combobox, hint?: string | Node, required = false): HTMLElement {
   const id = `f-${Math.random().toString(36).slice(2)}`;
-  input.id = id;
+  (input instanceof Combobox ? input.input : input).id = id;
   const lab = h("label", { htmlFor: id }, label);
   if (required) lab.append(h("span", { class: "req" }, " *"));
-  return h("div", { class: "field" }, lab, input, ...(hint ? [h("div", { class: "hint" }, hint)] : []));
+  const el = input instanceof Combobox ? input.el : input;
+  return h("div", { class: "field" }, lab, el, ...(hint ? [h("div", { class: "hint" }, hint)] : []));
 }
 
 function variableRow(v: VariableInfo): { row: HTMLElement; input: HTMLInputElement; unresolved: boolean } {
@@ -106,14 +108,10 @@ export async function openImportDialog(dir: string, shownDir: string): Promise<I
   }
 
   // ---- Resource ----
-  const listId = `addr-${Math.random().toString(36).slice(2)}`;
-  const address = h("input", {
+  const address = new Combobox({
+    options: info.resources.map((r) => ({ value: r.address })),
     placeholder: "e.g. aws_s3_bucket.logs",
-    autocomplete: "off",
-    spellcheck: false,
   });
-  address.setAttribute("list", listId);
-  const datalist = h("datalist", { id: listId }, ...info.resources.map((r) => h("option", { value: r.address })));
   const addressHint = h("span", {}, `${info.resources.length} resources found in this module.`);
   const id = h("input", { placeholder: "provider ID of the existing object", autocomplete: "off", spellcheck: false });
 
@@ -130,18 +128,16 @@ export async function openImportDialog(dir: string, shownDir: string): Promise<I
   const unresolvedCount = varInputs.filter((x) => x.unresolved).length;
 
   // ---- Options ----
-  const varFilesId = `vf-${Math.random().toString(36).slice(2)}`;
-  const varFile = h("input", { placeholder: "none", autocomplete: "off", spellcheck: false });
-  varFile.setAttribute("list", varFilesId);
-  const varFileList = h("datalist", { id: varFilesId }, ...info.varFiles.map((f) => h("option", { value: f })));
+  const varFile = new Combobox({ options: info.varFiles.map((f) => ({ value: f })), placeholder: "none" });
   const config = h("input", { placeholder: "this folder", autocomplete: "off", spellcheck: false });
-  const lock = h(
-    "select",
-    {},
-    h("option", { value: "" }, "default (lock state)"),
-    h("option", { value: "true" }, "true"),
-    h("option", { value: "false" }, "false — don't lock state"),
-  );
+  const lock = new Combobox({
+    options: [
+      { value: "true", text: "true" },
+      { value: "false", text: "false — don't lock state" },
+    ],
+    strict: true,
+    blank: "default (lock state)",
+  });
   const lockTimeout = h("input", { placeholder: "0s", autocomplete: "off" });
   const parallelism = h("input", { type: "number", min: "1", placeholder: "10" });
   const ignoreRemote = h("input", { type: "checkbox" });
@@ -158,7 +154,6 @@ export async function openImportDialog(dir: string, shownDir: string): Promise<I
       {},
       h("h3", {}, "Resource"),
       field("Address", address, addressHint, true),
-      datalist,
       field("ID", id, "The ID tofu's provider uses for this object, e.g. a bucket name or zone ID.", true),
     ),
   );
@@ -187,7 +182,6 @@ export async function openImportDialog(dir: string, shownDir: string): Promise<I
         "div",
         { class: "grid" },
         field("-var-file", varFile, "Extra tfvars file. *.auto.tfvars are loaded anyway."),
-        varFileList,
         field("-config", config, "Folder with the configuration to use."),
         field("-lock", lock),
         field("-lock-timeout", lockTimeout, "How long to wait for the state lock."),
@@ -202,7 +196,7 @@ export async function openImportDialog(dir: string, shownDir: string): Promise<I
   const validate = () => {
     submit.disabled = !address.value.trim() || !id.value.trim();
   };
-  address.addEventListener("input", () => {
+  address.input.addEventListener("input", () => {
     validate();
     updateAddressHint();
   });
