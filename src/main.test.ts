@@ -821,6 +821,7 @@ describe("context menus", () => {
       "Import…",
       "Plan",
       "Apply…",
+      "Fix State Digest…",
       "--Separator",
       "Plan All Below…",
       "--Separator",
@@ -1786,6 +1787,169 @@ describe("applying a plan", () => {
   });
 });
 
+describe("fixing the state digest", () => {
+  const PROD = "/repo/envs/prod";
+  const check = (extra: Record<string, unknown> = {}) => ({
+    bucket: "states",
+    key: "prod/terraform.tfstate",
+    table: "locks",
+    lockId: "states/prod/terraform.tfstate-md5",
+    stored: "0123",
+    actual: "abcd",
+    size: 2048,
+    ...extra,
+  });
+  const TITLE = { title: "Fix state digest" };
+
+  /** Boot with /repo open and choose Fix State Digest… on prod. */
+  async function fixFromTree(handlersExtra: Record<string, Handler> = {}) {
+    await bootRepo({ handlers: handlersExtra });
+    row("envs").click();
+    await flush();
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Fix State Digest…");
+    await flush();
+  }
+
+  it("reports a failed check", async () => {
+    await fixFromTree({
+      state_digest_check: () => {
+        throw "No backend found";
+      },
+    });
+    expect(invoked("state_digest_check")).toEqual([{ dir: PROD }]);
+    expect(m.message).toHaveBeenCalledWith("No backend found", { ...TITLE, kind: "error" });
+    expect(m.ask).not.toHaveBeenCalled();
+  });
+
+  it("says when there is nothing to fix", async () => {
+    await fixFromTree({ state_digest_check: () => check({ table: null }) });
+    expect(m.message).toHaveBeenLastCalledWith("The backend of envs/prod has no dynamodb_table, so it keeps no state digest.", TITLE);
+
+    const retry = "\n\nIf init still fails, S3 may have been slow to update: wait a minute and try again.";
+    handlers.state_digest_check = () => check({ stored: null });
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Fix State Digest…");
+    await flush();
+    expect(m.message).toHaveBeenLastCalledWith(
+      "No digest is stored in locks for this state, so tofu doesn't check one.\n\n" +
+        "State: s3://states/prod/terraform.tfstate\nMD5 abcd (2.0 KB)" +
+        retry,
+      TITLE,
+    );
+
+    handlers.state_digest_check = () => check({ stored: "abcd" });
+    menuAction("Fix State Digest…");
+    await flush();
+    expect(m.message).toHaveBeenLastCalledWith(
+      "The digest in locks matches the state, so there is nothing to fix.\n\n" +
+        "State: s3://states/prod/terraform.tfstate\nMD5 abcd (2.0 KB)" +
+        retry,
+      TITLE,
+    );
+    expect(m.ask).not.toHaveBeenCalled();
+    expect(invoked("state_digest_fix")).toEqual([]);
+  });
+
+  it("asks, sets the digest to the state's MD5, then offers to plan", async () => {
+    m.ask.mockResolvedValue(true);
+    await fixFromTree({ state_digest_check: () => check(), state_digest_fix: () => "Set the digest to abcd." });
+    expect(m.ask).toHaveBeenNthCalledWith(
+      1,
+      "The digest in locks doesn't match the state of\nenvs/prod, so tofu refuses it.\n\n" +
+        "State: s3://states/prod/terraform.tfstate\nMD5 abcd (2.0 KB)\nDigest: 0123\n\n" +
+        "Set the digest to abcd?\n\nMake sure nobody else is running tofu on this state.",
+      { ...TITLE, kind: "warning", okLabel: "Set Digest", cancelLabel: "Cancel" },
+    );
+    expect(invoked("state_digest_fix")).toEqual([{ dir: PROD, stored: "0123", actual: "abcd" }]);
+    expect(m.ask).toHaveBeenNthCalledWith(2, "Set the digest to abcd.\n\nPlan envs/prod now?", {
+      ...TITLE,
+      okLabel: "Plan",
+      cancelLabel: "Not Now",
+    });
+    expect(invoked("run_plan")).toEqual([{ dir: PROD }]);
+    expect(tabLabels()).toEqual(["plan · envs/prod"]);
+  });
+
+  it("offers to remove the digest when there's no state, and reports a failed fix", async () => {
+    m.ask.mockResolvedValueOnce(false);
+    await fixFromTree({
+      state_digest_check: () => check({ actual: null, size: null }),
+      state_digest_fix: () => {
+        throw "The state or its digest changed since the check. Check again.";
+      },
+    });
+    const [text, opts] = m.ask.mock.lastCall!;
+    expect(text).toContain("State: s3://states/prod/terraform.tfstate\n(missing)\nDigest: 0123\n\n");
+    expect(text).toContain(
+      "Remove the digest? With no state object, tofu then starts from an empty state.\n\n" +
+        "If the state was deleted by mistake, restore it in S3 (e.g. an earlier version) instead.",
+    );
+    expect(opts.okLabel).toBe("Remove Digest");
+    // Declined: nothing written.
+    expect(invoked("state_digest_fix")).toEqual([]);
+
+    m.ask.mockResolvedValueOnce(true);
+    menuAction("Fix State Digest…");
+    await flush();
+    expect(invoked("state_digest_fix")).toEqual([{ dir: PROD, stored: "0123", actual: null }]);
+    expect(m.message).toHaveBeenCalledWith("The state or its digest changed since the check. Check again.", {
+      ...TITLE,
+      kind: "error",
+    });
+    expect(m.ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("describes an empty state object, and plans only when asked", async () => {
+    m.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await fixFromTree({ state_digest_check: () => check({ actual: null, size: 0 }), state_digest_fix: () => "Removed." });
+    expect(m.ask.mock.calls[0][0]).toContain("State: s3://states/prod/terraform.tfstate\n(empty)\n");
+    expect(m.ask).toHaveBeenCalledTimes(2);
+    expect(invoked("run_plan")).toEqual([]);
+  });
+
+  it("is on a run's tab, and waits for its run to finish", async () => {
+    await bootRepo({ handlers: { state_digest_check: () => check({ table: null }) } });
+    plan(PROD);
+    await flush();
+    rightClick(tabs()[0]);
+    await flush();
+    const item = () => lastMenu().items.find((i) => i.text === "Fix State Digest…")!;
+    // Running: the tab's item waits; the folder's says why.
+    expect(item().enabled).toBe(false);
+    row("envs").click();
+    await flush();
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Fix State Digest…");
+    await flush();
+    expect(m.message).toHaveBeenCalledWith("Something is running in\nenvs/prod\n\nWait for it to finish, or cancel it.", TITLE);
+    expect(invoked("state_digest_check")).toEqual([]);
+
+    exitEv(1, { success: false, code: 1, started: false });
+    rightClick(tabs()[0]);
+    await flush();
+    expect(item().enabled).toBe(true);
+    menuAction("Fix State Digest…");
+    await flush();
+    expect(invoked("state_digest_check")).toEqual([{ dir: PROD }]);
+  });
+
+  it("isn't on a clean tab", async () => {
+    m.ask.mockResolvedValue(true);
+    await bootRepo({
+      handlers: { clean_scan: () => ({ paths: ["/repo/a/.terraform"], dirs: 1, bytes: 1, errors: [] }), clean_caches: () => ({ paths: [], dirs: 0, bytes: 0, errors: [] }) },
+    });
+    emit("menu://clean-all");
+    await flush();
+    rightClick(tabs()[0]);
+    await flush();
+    expect(menuTexts()).not.toContain("Fix State Digest…");
+  });
+});
+
 describe("cleaning caches", () => {
   const found = { paths: ["/repo/a/.terraform", "/repo/b/.terraform"], dirs: 2, bytes: 2048, errors: [] };
 
@@ -2180,6 +2344,7 @@ describe("output and tab menus", () => {
       "--Separator",
       "Copy Folder Path",
       "Show Folder in Files",
+      "Fix State Digest…",
       "--Separator",
       "Close Tab",
       "Close Other Tabs",

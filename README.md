@@ -19,6 +19,19 @@ next plan re-runs `tofu init` to download them again. `.terraform.lock.hcl`
 files are left alone: they pin provider versions and belong in version
 control.
 
+If `tofu init` fails with "state data in S3 does not have the expected
+content", right-click the module folder (or its run's tab) and choose **Fix
+State Digest…**. An S3 backend with a `dynamodb_table` keeps the MD5 of the
+state object in that table (item `<bucket>/<key>-md5`) and refuses state
+that doesn't match. They fall out of step when the state is changed or
+deleted outside tofu. Gestalt reads both with the `aws` CLI, using the
+folder's cloud settings and the backend's `profile` and `region`. It shows
+what it found and, once you confirm, sets the digest to the state's MD5. If
+there is no state object, it removes the digest instead (an empty "following
+value" in the error means this). The write only goes through if the digest
+is still the one it read. Afterwards it offers to plan again. If the state
+was deleted by mistake, restore an earlier version in S3 instead.
+
 Right-click a file or folder and choose **Move "…" to Trash…** to delete it
 (after a confirmation; it goes to the system Trash, so it can be restored).
 A symlink is removed as a link: what it points to stays.

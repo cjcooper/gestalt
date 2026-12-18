@@ -297,6 +297,85 @@ async function cleanCaches(dir: string) {
   }
 }
 
+/** What state_digest_check found: the S3 state object and its digest in the lock table. */
+interface DigestCheck {
+  bucket: string;
+  key: string;
+  /** The DynamoDB table; null when the backend keeps no digest. */
+  table: string | null;
+  lockId: string;
+  /** The digest in the table, if one is stored. */
+  stored: string | null;
+  /** The state object's MD5; null if it is missing or empty. */
+  actual: string | null;
+  /** The state object's size; null if it is missing. */
+  size: number | null;
+}
+
+const DIGEST_TITLE = "Fix state digest";
+
+/** The state object, as the digest dialogs describe it. */
+function describeState(c: DigestCheck): string {
+  const where = `s3://${c.bucket}/${c.key}`;
+  if (c.size == null) return `${where}\n(missing)`;
+  if (!c.actual) return `${where}\n(empty)`;
+  return `${where}\nMD5 ${c.actual} (${formatBytes(c.size)})`;
+}
+
+/**
+ * Fix State Digest…: when init fails with "state data in S3 does not have
+ * the expected content", compare the module's state with the digest in its
+ * lock table and, after asking, set the digest to the state's MD5 (or
+ * remove it when there is no state). Then offer to plan again.
+ */
+async function fixStateDigest(dir: string) {
+  if (folderBusy(dir)) {
+    await message(`Something is running in\n${relName(dir)}\n\nWait for it to finish, or cancel it.`, { title: DIGEST_TITLE });
+    return;
+  }
+  let c: DigestCheck;
+  try {
+    c = await invoke<DigestCheck>("state_digest_check", { dir });
+  } catch (e) {
+    await message(String(e), { title: DIGEST_TITLE, kind: "error" });
+    return;
+  }
+  if (!c.table) {
+    await message(`The backend of ${relName(dir)} has no dynamodb_table, so it keeps no state digest.`, { title: DIGEST_TITLE });
+    return;
+  }
+  if (c.stored == null || c.stored === c.actual) {
+    const found =
+      c.stored == null
+        ? `No digest is stored in ${c.table} for this state, so tofu doesn't check one.`
+        : `The digest in ${c.table} matches the state, so there is nothing to fix.`;
+    await message(
+      `${found}\n\nState: ${describeState(c)}\n\nIf init still fails, S3 may have been slow to update: wait a minute and try again.`,
+      { title: DIGEST_TITLE },
+    );
+    return;
+  }
+  const change = c.actual
+    ? `Set the digest to ${c.actual}?`
+    : "Remove the digest? With no state object, tofu then starts from an empty state.\n\n" +
+      "If the state was deleted by mistake, restore it in S3 (e.g. an earlier version) instead.";
+  const ok = await ask(
+    `The digest in ${c.table} doesn't match the state of\n${relName(dir)}, so tofu refuses it.\n\n` +
+      `State: ${describeState(c)}\nDigest: ${c.stored}\n\n${change}\n\nMake sure nobody else is running tofu on this state.`,
+    { title: DIGEST_TITLE, kind: "warning", okLabel: c.actual ? "Set Digest" : "Remove Digest", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  let done: string;
+  try {
+    done = await invoke<string>("state_digest_fix", { dir, stored: c.stored, actual: c.actual });
+  } catch (e) {
+    await message(String(e), { title: DIGEST_TITLE, kind: "error" });
+    return;
+  }
+  const again = await ask(`${done}\n\nPlan ${relName(dir)} now?`, { title: DIGEST_TITLE, okLabel: "Plan", cancelLabel: "Not Now" });
+  if (again) requestPlan(dir);
+}
+
 async function confirmAndApply(plan: Run) {
   if (plan.planState !== "ready" || confirming.has(plan.id)) return;
   const summary = planSummary(plan) ?? "The plan has changes.";
@@ -613,6 +692,10 @@ async function showTabMenu(run: Run) {
       ...(await runActionItems(run)),
       await menuItem("Copy Folder Path", () => void copyText(run.dir)),
       await menuItem("Show Folder in Files", () => void reveal(run.dir)),
+      // A module's tab (a clean tab may be for a parent folder).
+      ...(run.kind === "clean"
+        ? []
+        : [await menuItem("Fix State Digest…", () => void fixStateDigest(run.dir), run.status !== "running")]),
       await separator(),
       // A running tab can't be closed; Cancel it first.
       await menuItem("Close Tab", () => closeRun(run), run.status !== "running", "CmdOrCtrl+W"),
@@ -711,6 +794,8 @@ async function showContextMenu(dir: string, isModule: boolean, entry: DirEntry) 
         await item("Plan", () => requestPlan(dir)),
         // Plans first, then asks to apply that exact saved plan.
         await item("Apply…", () => requestPlan(dir, true)),
+        // When init fails with "state data in S3 does not have the expected content".
+        await item("Fix State Digest…", () => void fixStateDigest(dir)),
         await PredefinedMenuItem.new({ item: "Separator" }),
       ]
     : [];
