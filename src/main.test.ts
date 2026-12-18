@@ -2517,6 +2517,7 @@ describe("output and tab menus", () => {
     expect(ev.defaultPrevented).toBe(true);
     expect(selectedTab()).toBe(1);
     expect(menuTexts()).toEqual([
+      "Plan",
       "Cancel Run",
       "--Separator",
       "Copy Folder Path",
@@ -2550,6 +2551,68 @@ describe("output and tab menus", () => {
     expect(item("Close Tab").enabled).toBe(true);
     menuAction("Close Tab");
     expect(tabLabels()).toEqual([]);
+  });
+
+  it("plans a module's tab from its menu", async () => {
+    let id = 1;
+    await bootRepo({ handlers: { run_plan: () => id++ } });
+    plan("/repo/envs/prod");
+    await flush();
+    const planItem = () => lastMenu().items.find((i) => i.text === "Plan")!;
+    // Running: plan once it has finished.
+    rightClick(tabs()[0]);
+    await flush();
+    expect(planItem().enabled).toBe(false);
+
+    exitEv(1, { hasChanges: true });
+    rightClick(tabs()[0]);
+    await flush();
+    expect(menuTexts().slice(0, 3)).toEqual(["Plan", "Apply This Plan…", "--Separator"]);
+    expect(planItem().enabled).toBe(true);
+    menuAction("Plan");
+    await flush();
+    expect(invoked("run_plan")).toEqual([{ dir: "/repo/envs/prod" }, { dir: "/repo/envs/prod" }]);
+    // The folder keeps its one tab.
+    expect(tabLabels()).toEqual(["plan · envs/prod"]);
+
+    // A failed tab has Plan Again instead.
+    exitEv(2, { success: false, code: 1 });
+    rightClick(tabs()[0]);
+    await flush();
+    expect(menuTexts()).toContain("Plan Again");
+    expect(menuTexts()).not.toContain("Plan");
+  });
+
+  it("plans from an import's tab, but not from a clean tab", async () => {
+    m.ask.mockResolvedValue(true);
+    await bootRepo({
+      handlers: {
+        run_plan: () => 5,
+        clean_scan: () => ({ paths: ["/repo/a/.terraform"], dirs: 1, bytes: 1, errors: [] }),
+        clean_caches: () => ({ paths: [], dirs: 0, bytes: 0, errors: [] }),
+      },
+    });
+    emit("menu://clean-all");
+    await flush();
+    rightClick(tabs()[0]);
+    await flush();
+    expect(menuTexts()).not.toContain("Plan");
+
+    handlers.run_import = () => 9;
+    m.openImportDialog.mockResolvedValueOnce({ address: "a.b", id: "x", vars: [] });
+    row("envs").click();
+    await flush();
+    rightClick(row("prod"));
+    await flush();
+    menuAction("Import…");
+    await flush();
+    exitEv(9);
+    rightClick(tabs()[1]);
+    await flush();
+    menuAction("Plan");
+    await flush();
+    expect(invoked("run_plan")).toEqual([{ dir: "/repo/envs/prod" }]);
+    expect(tabLabels()).toEqual(["clean · repo", "import · envs/prod", "plan · envs/prod"]);
   });
 
   it("closes the tabs whose plan or apply had no changes", async () => {

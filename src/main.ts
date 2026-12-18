@@ -768,9 +768,16 @@ function selectAllOutput() {
 const outputText = (run: Run) => run.lines.map((l) => `${stripAnsi(l.line)}\n`).join("");
 
 /** The run's own buttons (Plan again, Apply, Cancel) as menu items, as the header shows them. */
-async function runActionItems(run: Run) {
+/**
+ * The run's own actions. From its tab, a module's tab that has no Plan Again
+ * also offers Plan: a fresh plan of its folder in its folder's tab.
+ */
+async function runActionItems(run: Run, fromTab = false) {
   const items = [];
   if (canReplan(run)) items.push(await menuItem("Plan Again", () => replan(run)));
+  // A clean tab may be for a parent folder, not a module.
+  else if (fromTab && run.kind !== "clean")
+    items.push(await menuItem("Plan", () => requestPlan(run.dir), run.status !== "running"));
   if (run.planState === "ready") items.push(await menuItem("Apply This Plan…", () => void confirmAndApply(run)));
   if (run.status === "running" && run.kind !== "clean") items.push(await menuItem("Cancel Run", () => cancelRun(run)));
   return items.length ? [...items, await separator()] : [];
@@ -800,7 +807,7 @@ async function showTabMenu(run: Run) {
   const unchanged = [...runs.values()].filter(hasNoChanges);
   const menu = await Menu.new({
     items: [
-      ...(await runActionItems(run)),
+      ...(await runActionItems(run, true)),
       await menuItem("Copy Folder Path", () => void copyText(run.dir)),
       await menuItem("Show Folder in Files", () => void reveal(run.dir)),
       await menuItem("Open in Terminal", () => void openTerminal(run.dir)),

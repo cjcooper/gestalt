@@ -76,8 +76,9 @@ in the window it was opened from, which comes forward to show the output.
 
 Right-click the output to copy the selection or all of it (without colour
 codes), select all, find, or run the tab's own actions (Plan again, Apply,
-Cancel). Right-click a run's tab to copy its folder's path, show the folder
-in the tree, or close it or the other tabs. The tree's menu has **Copy
+Cancel). Right-click a run's tab to plan its folder again (any module's tab:
+plan, apply or import), copy its folder's path, show the folder in the tree,
+or close it or the other tabs. The tree's menu has **Copy
 Path** and **Copy Relative Path**, and **Open** for files.
 
 Symlinks show a link icon in the tree. A linked file (say a shared
