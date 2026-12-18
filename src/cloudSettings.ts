@@ -8,6 +8,7 @@
 // itself only, e.g. a worktree testing a change against a sandbox account.
 
 import { invoke } from "@tauri-apps/api/core";
+import { Combobox } from "./combobox";
 import { providerLogos, type ProviderId } from "./icons";
 
 /** Shared by every checkout of the repository, or this workspace's override. */
@@ -231,7 +232,7 @@ export async function openCloudSettings(dir: string, shown: string, rel: (path: 
   // Each scope's values, kept while switching between them.
   const values: Record<Scope, Record<string, string>> = { shared: { ...ctx.own }, workspace: { ...ctx.workspace } };
   let scope: Scope = "shared";
-  const inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  const inputs = new Map<string, HTMLInputElement | Combobox>();
   /** What a blank field means in the scope being edited. */
   const fallback = (key: string) => {
     const shared = values.shared[key];
@@ -240,22 +241,24 @@ export async function openCloudSettings(dir: string, shown: string, rel: (path: 
     return inherited && `Inherit: ${inherited.value} (from ${rel(inherited.source)})`;
   };
   const control = (f: (typeof FIELDS)[number]) => {
-    let input: HTMLInputElement | HTMLSelectElement;
+    let input: HTMLInputElement | Combobox;
+    let field: HTMLInputElement;
     if (f.choices) {
       const choices = f.choices(ctx.available);
       const own = [values.shared[f.key], values.workspace[f.key]].filter((v): v is string => !!v);
       for (const v of new Set(own)) if (!choices.some((c) => c.value === v)) choices.unshift({ value: v, text: `${v} — not found` });
-      input = h("select", {}, h("option", { value: "" }), ...choices.map((c) => h("option", { value: c.value }, c.text)));
+      input = new Combobox({ options: choices, strict: true, blank: "Not set" });
+      field = input.input;
     } else {
-      input = h("input", { autocomplete: "off", spellcheck: false });
+      input = field = h("input", { autocomplete: "off", spellcheck: false });
     }
-    input.id = `cloud-${f.key.replace(".", "-")}`;
+    field.id = `cloud-${f.key.replace(".", "-")}`;
     inputs.set(f.key, input);
     return h(
       "div",
       { class: "field" },
-      h("label", { htmlFor: input.id }, f.label),
-      input,
+      h("label", { htmlFor: field.id }, f.label),
+      input instanceof Combobox ? input.el : input,
       h("div", { class: "hint" }, f.hint),
     );
   };
@@ -264,7 +267,7 @@ export async function openCloudSettings(dir: string, shown: string, rel: (path: 
     for (const f of FIELDS) {
       const input = inputs.get(f.key)!;
       const blank = fallback(f.key);
-      if (input instanceof HTMLSelectElement) input.options[0].textContent = blank ?? "Not set";
+      if (input instanceof Combobox) input.blank = blank ?? "Not set";
       // Every free-text field has a placeholder.
       else input.placeholder = (blank ?? f.placeholder)!;
       input.value = values[scope][f.key] ?? "";

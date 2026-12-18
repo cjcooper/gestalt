@@ -1142,6 +1142,63 @@ dialog.modal form {
 .modal input.unresolved {
   border-color: var(--bad);
 }
+/* A dropdown you can type into to shorten its list (combobox.ts). */
+.combo {
+  position: relative;
+}
+.modal .combo input {
+  padding-right: 24px;
+}
+.combo.strict input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+/* The chevron: clicks go through it to the field. */
+.combo::after {
+  content: "";
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.combo-list {
+  position: fixed;
+  z-index: 10;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.combo-list li {
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: default;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.combo-list li[aria-selected="true"] {
+  font-weight: 600;
+}
+.combo-list li.blank,
+.combo-list li.none {
+  color: var(--muted);
+}
+.combo-list li.active {
+  background: var(--selected);
+}
 .modal .field {
   display: flex;
   flex-direction: column;

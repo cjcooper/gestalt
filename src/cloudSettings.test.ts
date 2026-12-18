@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { deferred, flush } from "./testing/dom";
+import { comboOptions, comboPick, deferred, flush } from "./testing/dom";
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
@@ -31,8 +31,10 @@ const context = (extra: Record<string, unknown> = {}) => ({
 
 const dialog = () => document.querySelector<HTMLDialogElement>("dialog.cloud-dialog");
 const button = (text: string) => [...dialog()!.querySelectorAll("button")].find((b) => b.textContent === text)!;
-const input = (key: string) => document.getElementById(`cloud-${key.replace(".", "-")}`) as HTMLInputElement & HTMLSelectElement;
-const options = (key: string) => [...input(key).querySelectorAll("option")].map((o) => [o.value, o.textContent]);
+const input = (key: string) => document.getElementById(`cloud-${key.replace(".", "-")}`) as HTMLInputElement;
+const options = (key: string) => comboOptions(input(key));
+/** Choose `value` from a field's dropdown. */
+const choose = (key: string, value: string) => comboPick(input(key), value);
 
 function submit() {
   dialog()!.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
@@ -97,6 +99,8 @@ describe("openCloudSettings", () => {
       ["prd", "prd"],
     ]);
     expect(input("aws.profile").value).toBe("");
+    // Blank shows what it means.
+    expect(input("aws.profile").placeholder).toBe("Inherit: dev (from repo)");
     expect(document.activeElement).toBe(input("aws.profile"));
     expect(input("aws.region").placeholder).toBe("Inherit: us-west-2 (from repo)");
     expect(options("gcp.configuration")).toEqual([
@@ -141,7 +145,7 @@ describe("openCloudSettings", () => {
       // A workspace value no longer found is offered too.
       expect(options("gcp.configuration")[1]).toEqual(["old", "old — not found"]);
 
-      input("aws.profile").value = "default";
+      choose("aws.profile", "default");
       pick("workspace");
       expect(hintText()).toMatch(/^Only for the workspace at \/real\/repo/);
       expect(input("aws.region").value).toBe("eu-west-1");
@@ -150,15 +154,15 @@ describe("openCloudSettings", () => {
       expect(options("aws.profile")[0]).toEqual(["", "Shared: default"]);
       expect(input("gcp.project").placeholder).toBe("the configuration's project");
 
-      input("aws.profile").value = "prd";
+      choose("aws.profile", "prd");
       pick("shared");
-      expect(input("aws.profile").value).toBe("default");
+      expect(input("aws.profile").value).toBe("default (us-east-1)");
       expect(options("aws.profile")[0]).toEqual(["", "Not set"]);
     });
 
     it("saves the workspace's values as they were when only the shared ones changed", async () => {
       const { p } = await open(repoCtx());
-      input("aws.profile").value = "";
+      choose("aws.profile", "");
       submit();
       await p;
       const last = tauri.invoke.mock.lastCall![1];
@@ -176,7 +180,7 @@ describe("openCloudSettings", () => {
     it("saves both", async () => {
       const { p } = await open(repoCtx());
       pick("workspace");
-      input("aws.profile").value = "prd";
+      choose("aws.profile", "prd");
       submit();
       await p;
       const sets = tauri.invoke.mock.calls.filter(([cmd]) => cmd === "cloud_set").map(([, a]) => [a.scope, a.values["aws.profile"], a.values["aws.region"]]);
@@ -189,15 +193,15 @@ describe("openCloudSettings", () => {
 
   it("shows the folder's own values, including ones no longer found", async () => {
     await open(context({ own: { "aws.profile": "gone", "gcp.configuration": "work", "aws.region": "eu-west-1" } }));
-    expect(input("aws.profile").value).toBe("gone");
+    expect(input("aws.profile").value).toBe("gone — not found");
     expect(options("aws.profile")[1]).toEqual(["gone", "gone — not found"]);
-    expect(input("gcp.configuration").value).toBe("work");
+    expect(input("gcp.configuration").value).toBe("work (work-123) — active");
     expect(input("aws.region").value).toBe("eu-west-1");
   });
 
   it("saves every field, blank meaning inherit, to the folder it read", async () => {
     const { p, result } = await open(context({ own: { "aws.region": "eu-west-1" } }));
-    input("aws.profile").value = "prd";
+    choose("aws.profile", "prd");
     input("gcp.project").value = "  my-proj ";
     submit();
     await p;
