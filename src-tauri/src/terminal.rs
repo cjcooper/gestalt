@@ -1,5 +1,6 @@
-//! Right-click › Open in Terminal: which terminal to start, and trying them
-//! in turn. Starting one for real lives in `os_terminal.rs`.
+//! Right-click › Open in Terminal: the system's default terminal, opened in a
+//! folder. Which one that is, and trying the ways to start it in turn; asking
+//! the system and starting it for real live in `os_terminal.rs`.
 
 use std::ffi::OsString;
 use std::io;
@@ -17,50 +18,74 @@ pub struct Launcher {
 }
 
 impl Launcher {
+    #[cfg_attr(windows, allow(dead_code))]
     fn new(program: impl Into<OsString>, args: impl IntoIterator<Item = impl Into<OsString>>, wait: bool) -> Self {
         Self { program: program.into(), args: args.into_iter().map(Into::into).collect(), wait }
     }
 }
 
-/// macOS: Terminal, given the folder (it opens a new window there).
+/// The terminal macOS uses when none has been made the default.
 #[cfg(target_os = "macos")]
-pub fn launchers(dir: &Path, _terminal_env: Option<OsString>) -> Vec<Launcher> {
-    vec![Launcher::new("open", [OsString::from("-a"), "Terminal".into(), dir.into()], true)]
+pub const MAC_TERMINAL: &str = "com.apple.Terminal";
+
+/// macOS: the default terminal is the app LaunchServices runs shell
+/// executables with (`public.unix-executable`, shell role); a terminal's
+/// "make default" setting changes it. `default` is its bundle id, if one is
+/// set. Opening the folder with it gives a new window there.
+#[cfg(target_os = "macos")]
+pub fn launchers(dir: &Path, default: Option<String>) -> Vec<Launcher> {
+    let app = default.filter(|id| !id.is_empty()).unwrap_or_else(|| MAC_TERMINAL.into());
+    vec![Launcher::new("open", [OsString::from("-b"), app.into(), dir.into()], true)]
 }
 
-/// Windows: Windows Terminal, else a Command Prompt (`start` gives it a
-/// window of its own; it starts in the folder it is run from).
+/// Windows: the command shell (`%ComSpec%`) in a console of its own. A new
+/// console opens in the default terminal application (Settings › For
+/// developers › Terminal), Windows Terminal or the console host.
 #[cfg(windows)]
-pub fn launchers(dir: &Path, _terminal_env: Option<OsString>) -> Vec<Launcher> {
-    vec![
-        Launcher::new("wt.exe", [OsString::from("-d"), dir.into()], false),
-        Launcher::new("cmd.exe", ["/C", "start", "", "cmd.exe"], false),
-    ]
+pub fn launchers(_dir: &Path, comspec: Option<OsString>) -> Vec<Launcher> {
+    let shell = comspec.filter(|c| !c.is_empty()).unwrap_or_else(|| "cmd.exe".into());
+    vec![Launcher { program: shell, args: vec![], wait: false }]
 }
 
-/// Linux and other Unix: `$TERMINAL`, the Debian alternative, then common
-/// terminals, each started in the folder.
+/// Linux and other Unix, by how the default terminal is set, most specific
+/// first: the freedesktop default (`xdg-terminal-exec`), the desktop's own
+/// setting (`desktop`, see [`desktop_terminal`]), the distribution's
+/// (`x-terminal-emulator`), then the user's `$TERMINAL`. Each starts in the
+/// folder.
 #[cfg(all(unix, not(target_os = "macos")))]
-pub fn launchers(_dir: &Path, terminal_env: Option<OsString>) -> Vec<Launcher> {
+pub fn launchers(_dir: &Path, desktop: Option<String>, terminal_env: Option<OsString>) -> Vec<Launcher> {
     let none: [&str; 0] = [];
-    terminal_env
-        .filter(|t| !t.is_empty())
-        .into_iter()
-        .chain(
-            [
-                "x-terminal-emulator",
-                "gnome-terminal",
-                "konsole",
-                "xfce4-terminal",
-                "kitty",
-                "alacritty",
-                "wezterm",
-                "xterm",
-            ]
-            .map(OsString::from),
-        )
+    std::iter::once(OsString::from("xdg-terminal-exec"))
+        .chain(desktop.filter(|d| !d.is_empty()).map(OsString::from))
+        .chain(std::iter::once(OsString::from("x-terminal-emulator")))
+        .chain(terminal_env.filter(|t| !t.is_empty()))
         .map(|p| Launcher::new(p, none, false))
         .collect()
+}
+
+/// The terminal set in the desktop's settings, for `XDG_CURRENT_DESKTOP`
+/// (`current`, e.g. `ubuntu:GNOME`). `read` runs a settings tool and gives
+/// its output, `None` when it can't run.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn desktop_terminal(current: &str, read: impl Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
+    let gsettings = |schema: &str, key: &str| {
+        // A quoted string: 'gnome-terminal'.
+        read("gsettings", &["get", schema, key]).map(|v| v.trim().trim_matches('\'').to_string())
+    };
+    let found = current.split(':').find_map(|desktop| match desktop.to_ascii_uppercase().as_str() {
+        "GNOME" | "UNITY" | "BUDGIE" => gsettings("org.gnome.desktop.default-applications.terminal", "exec"),
+        "X-CINNAMON" | "CINNAMON" => gsettings("org.cinnamon.desktop.default-applications.terminal", "exec"),
+        "MATE" => gsettings("org.mate.applications-terminal", "exec"),
+        "KDE" => {
+            let args = ["--file", "kdeglobals", "--group", "General", "--key", "TerminalApplication"];
+            // Unset means KDE's own.
+            read("kreadconfig6", &args).or_else(|| read("kreadconfig5", &args)).map(|t| t.trim().to_string()).map(|t| {
+                if t.is_empty() { "konsole".into() } else { t }
+            })
+        }
+        _ => None,
+    });
+    found.filter(|t| !t.is_empty())
 }
 
 /// Open a terminal in `dir`: try each launcher until one starts. One that
@@ -76,7 +101,7 @@ pub fn open_in(dir: &Path, launchers: &[Launcher], start: &mut dyn FnMut(&Launch
             Err(e) => return Err(format!("Couldn't open a terminal in {}: {e}", dir.display())),
         }
     }
-    Err(format!("Couldn't find a terminal to open in {}", dir.display()))
+    Err(format!("Couldn't find the default terminal to open in {}", dir.display()))
 }
 
 #[cfg(all(test, unix))]
@@ -84,25 +109,58 @@ mod tests {
     use super::*;
     use crate::shell_env::testing::temp_dir;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_opens_the_default_terminal_at_the_folder() {
+        let dir = Path::new("/a b/c");
+        let ls = launchers(dir, Some("com.googlecode.iterm2".into()));
+        assert_eq!(ls, [Launcher::new("open", ["-b", "com.googlecode.iterm2", "/a b/c"], true)]);
+        // None made the default: macOS's own.
+        for unset in [None, Some(String::new())] {
+            assert_eq!(launchers(dir, unset), [Launcher::new("open", ["-b", "com.apple.Terminal", "/a b/c"], true)]);
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn names(ls: &[Launcher]) -> Vec<String> {
         ls.iter().map(|l| l.program.to_string_lossy().into_owned()).collect()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn macos_opens_terminal_at_the_folder() {
-        let ls = launchers(Path::new("/a b/c"), Some("ignored".into()));
-        assert_eq!(ls, [Launcher::new("open", ["-a", "Terminal", "/a b/c"], true)]);
+    fn unix_tries_the_defaults_most_specific_first() {
+        let ls = launchers(Path::new("/x"), Some("tilix".into()), Some("foot".into()));
+        assert_eq!(names(&ls), ["xdg-terminal-exec", "tilix", "x-terminal-emulator", "foot"]);
+        assert!(ls.iter().all(|l| l.args.is_empty() && !l.wait));
+        let ls = launchers(Path::new("/x"), Some("".into()), Some("".into()));
+        assert_eq!(names(&ls), ["xdg-terminal-exec", "x-terminal-emulator"]);
     }
 
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn unix_tries_terminal_env_first() {
-        let ls = launchers(Path::new("/x"), Some("foot".into()));
-        assert_eq!(names(&ls)[..3], ["foot", "x-terminal-emulator", "gnome-terminal"]);
-        assert!(ls.iter().all(|l| l.args.is_empty() && !l.wait));
-        assert_eq!(names(&launchers(Path::new("/x"), Some("".into())))[0], "x-terminal-emulator");
+    fn reads_the_desktops_terminal_setting() {
+        use std::cell::RefCell;
+        let calls = RefCell::new(vec![]);
+        let read = |out: Option<&'static str>| {
+            let calls = &calls;
+            move |tool: &str, args: &[&str]| {
+                calls.borrow_mut().push(format!("{tool} {}", args.join(" ")));
+                out.map(String::from)
+            }
+        };
+        assert_eq!(desktop_terminal("ubuntu:GNOME", read(Some("'gnome-terminal'\n"))), Some("gnome-terminal".into()));
+        assert_eq!(calls.take(), ["gsettings get org.gnome.desktop.default-applications.terminal exec"]);
+        assert_eq!(desktop_terminal("X-Cinnamon", read(Some("'tilix'"))), Some("tilix".into()));
+        assert_eq!(desktop_terminal("MATE", read(Some("'mate-terminal'"))), Some("mate-terminal".into()));
+        assert_eq!(desktop_terminal("GNOME", read(Some("''"))), None);
+        calls.take();
+
+        assert_eq!(desktop_terminal("KDE", read(Some("kitty\n"))), Some("kitty".into()));
+        assert_eq!(desktop_terminal("KDE", read(Some("\n"))), Some("konsole".into()));
+        calls.take();
+        assert_eq!(desktop_terminal("KDE", read(None)), None);
+        assert_eq!(calls.take().iter().map(|c| c.split(' ').next().unwrap()).collect::<Vec<_>>(), ["kreadconfig6", "kreadconfig5"]);
+        assert_eq!(desktop_terminal("sway", read(Some("x"))), None);
     }
 
     #[test]
@@ -126,7 +184,7 @@ mod tests {
         assert_eq!(err, format!("Couldn't open a terminal in {}: boom", dir.display()));
 
         let err = open_in(&dir, &ls, &mut |_, _| Err(io::ErrorKind::NotFound.into())).unwrap_err();
-        assert_eq!(err, format!("Couldn't find a terminal to open in {}", dir.display()));
+        assert_eq!(err, format!("Couldn't find the default terminal to open in {}", dir.display()));
     }
 
     #[test]
