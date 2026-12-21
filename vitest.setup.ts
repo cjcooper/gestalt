@@ -12,8 +12,10 @@ if (!HTMLDialogElement.prototype.close) {
     this.dispatchEvent(new Event("close"));
   };
 }
+// Pointer capture: jsdom (31.3+) implements it but, like a browser, throws for
+// a pointer that isn't active, and synthetic test events never are. Always stub.
 for (const name of ["setPointerCapture", "releasePointerCapture"] as const) {
-  if (!Element.prototype[name]) Element.prototype[name] = function () {};
+  Element.prototype[name] = function () {};
 }
 // CodeMirror measures text ranges for the cursor and selection.
 if (!Range.prototype.getClientRects) {
