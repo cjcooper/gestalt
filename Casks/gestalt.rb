@@ -1,6 +1,6 @@
 cask "gestalt" do
-  version "0.1.27"
-  sha256 "6ff52f5631ebdb3a748660c97fbc5ca54c33fd338687781e0754d56f5f46ea31"
+  version "0.1.28"
+  sha256 "db5f71185f312335c19f055afa8f60764e65309429b1c49b0e0c2d95f1f415b4"
 
   url "https://github.com/cjcooper/gestalt/releases/download/v#{version}/Gestalt_#{version}_aarch64.dmg"
   name "Gestalt"
